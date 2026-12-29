@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 155 180">
+  <defs>
+    <linearGradient id="blonde" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#facc15"/>
+    </linearGradient>
+    <linearGradient id="dress" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f9a8d4"/>
+      <stop offset="100%" stop-color="#ec4899"/>
+    </linearGradient>
+  </defs>
+  <!-- Twin Pigtails -->
+  <ellipse cx="26" cy="76" rx="18" ry="26" transform="rotate(18 26 76)" fill="url(#blonde)" stroke="#854d0e" stroke-width="3.8"/>
+  <ellipse cx="129" cy="76" rx="18" ry="26" transform="rotate(-18 129 76)" fill="url(#blonde)" stroke="#854d0e" stroke-width="3.8"/>
+  <!-- Shoes -->
+  <ellipse cx="60" cy="166" rx="11" ry="7" fill="#9d174d" stroke="#500724" stroke-width="3"/>
+  <ellipse cx="95" cy="166" rx="11" ry="7" fill="#9d174d" stroke="#500724" stroke-width="3"/>
+  <!-- Pink Dress -->
+  <path d="M50 108 L105 108 L116 158 L39 158 Z" fill="url(#dress)" stroke="#831843" stroke-width="3.8"/>
+  <!-- Sweet Powder Shaker in Hand -->
+  <rect x="114" y="106" width="20" height="30" rx="6" fill="#fbcfe8" stroke="#9d174d" stroke-width="3"/>
+  <rect x="116" y="100" width="16" height="8" rx="3" fill="#e2e8f0" stroke="#475569" stroke-width="2.5"/>
+  <!-- Head -->
+  <circle cx="77" cy="68" r="36" fill="#ffedd5" stroke="#500724" stroke-width="4"/>
+  <!-- Blonde Bangs -->
+  <path d="M40 62 C44 24 110 24 114 62 C100 46 86 52 77 56 C68 52 54 46 40 62 Z" fill="url(#blonde)" stroke="#854d0e" stroke-width="3.8"/>
+  <!-- Iconic Purple Star Hairpins! -->
+  <polygon points="44,34 49,44 60,45 51,52 54,63 44,57 34,63 37,52 28,45 39,44" fill="#a855f7" stroke="#581c87" stroke-width="2.8"/>
+  <polygon points="110,34 115,44 126,45 117,52 120,63 110,57 100,63 103,52 94,45 105,44" fill="#a855f7" stroke="#581c87" stroke-width="2.8"/>
+  <!-- Big Sparkly Eyes -->
+  <ellipse cx="62" cy="72" rx="7.5" ry="9" fill="#581c87"/>
+  <circle cx="59.5" cy="68.5" r="3" fill="#ffffff"/>
+  <ellipse cx="92" cy="72" rx="7.5" ry="9" fill="#581c87"/>
+  <circle cx="89.5" cy="68.5" r="3" fill="#ffffff"/>
+  <ellipse cx="50" cy="82" rx="6" ry="3.5" fill="rgba(244,114,182,0.55)"/>
+  <ellipse cx="104" cy="82" rx="6" ry="3.5" fill="rgba(244,114,182,0.55)"/>
+  <path d="M70 85 Q77 91 84 85" fill="none" stroke="#831843" stroke-width="3" stroke-linecap="round"/>
+</svg>

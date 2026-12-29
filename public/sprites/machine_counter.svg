@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 110">
+  <defs>
+    <linearGradient id="topYel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="100%" stop-color="#eab308"/>
+    </linearGradient>
+    <linearGradient id="frontGrn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="60%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+  </defs>
+  <!-- Counter Base Front -->
+  <rect x="14" y="34" width="432" height="68" rx="16" fill="url(#frontGrn)" stroke="#14532d" stroke-width="5"/>
+  <!-- Gloss Highlight Strip -->
+  <rect x="26" y="42" width="408" height="10" rx="5" fill="rgba(255,255,255,0.35)"/>
+  <!-- Yellow Top Deck with 6 Slots -->
+  <rect x="6" y="8" width="448" height="34" rx="12" fill="url(#topYel)" stroke="#854d0e" stroke-width="4.5"/>
+  <g fill="#f59e0b" stroke="#854d0e" stroke-width="2">
+    <rect x="28" y="15" width="54" height="18" rx="6"/>
+    <rect x="96" y="15" width="54" height="18" rx="6"/>
+    <rect x="164" y="15" width="54" height="18" rx="6"/>
+    <rect x="242" y="15" width="54" height="18" rx="6"/>
+    <rect x="310" y="15" width="54" height="18" rx="6"/>
+    <rect x="378" y="15" width="54" height="18" rx="6"/>
+  </g>
+  <!-- Center FUNCORN Emblem Badge -->
+  <ellipse cx="230" cy="68" rx="74" ry="24" fill="#0f172a" stroke="#a3e635" stroke-width="4"/>
+  <circle cx="174" cy="66" r="10" fill="#fde047"/>
+  <text x="236" y="75" text-anchor="middle" font-family="Jua, sans-serif" font-weight="900" font-size="22" fill="#fde047">FUNCORN</text>
+</svg>
