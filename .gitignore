@@ -1,5 +1,6 @@
 node_modules
 dist
+public/ruffle
 .env.local
 *.local
 .DS_Store
