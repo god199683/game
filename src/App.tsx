@@ -13,16 +13,23 @@ import {
   UserPen,
 } from 'lucide-react';
 import {
+  GameSaveScope,
   backupSharedObjectsToCloud,
-  exportRuffleSharedObjects,
+  clearRuffleSharedObjects,
   getOrCreateSyncCode,
   restoreSharedObjectsFromCloud,
 } from './lib/supabase';
 import { DEFAULT_NICKNAME, readPlayerNickname, savePlayerNickname } from './lib/sol';
 import { SpecialShop } from './components/SpecialShop';
-import { HANBANG_EDITIONS, HanbangEdition, HomePortal } from './components/HomePortal';
+import {
+  BANJEOM_EDITIONS,
+  BanjeomEdition,
+  HANBANG_EDITIONS,
+  HanbangEdition,
+  HomePortal,
+} from './components/HomePortal';
 
-type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang';
+type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom';
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
@@ -47,20 +54,27 @@ declare global {
 }
 
 const FUNCORN_SWF = {
-  title: '펀콘공장 본게임 (저장가능버전 v1.1)',
+  title: '펀콘 공장',
   url: './swf/funcorn_v1.1.swf?v=20261230f',
   width: 730,
   height: 520,
-  badge: '730×520 · 24fps',
+  fps: 24,
 };
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [hanbangEdition, setHanbangEdition] = useState<HanbangEdition>('normal');
+  const [banjeomEdition, setBanjeomEdition] = useState<BanjeomEdition>('normal');
   const [reloadNonce, setReloadNonce] = useState(1);
-  const [syncCode, setSyncCodeState] = useState(() => getOrCreateSyncCode());
+
+  // Completely isolated cloud sync codes per game
+  const [funcornCode, setFuncornCode] = useState(() => getOrCreateSyncCode('funcorn'));
+  const [hanbangCode, setHanbangCode] = useState(() => getOrCreateSyncCode('hanbang'));
+  const [banjeomCode, setBanjeomCode] = useState(() => getOrCreateSyncCode('banjeom'));
+  const [cloudScope, setCloudScope] = useState<GameSaveScope>('funcorn');
   const [restoreInput, setRestoreInput] = useState('');
   const [showCloudPanel, setShowCloudPanel] = useState(false);
+
   const [showNickPanel, setShowNickPanel] = useState(false);
   const [nickname, setNickname] = useState(() => readPlayerNickname());
   const [nickDraft, setNickDraft] = useState(() => readPlayerNickname());
@@ -73,7 +87,25 @@ export const App: React.FC = () => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<RufflePlayerElement | null>(null);
 
-  const isSwfView = activeView === 'funcorn' || activeView === 'hanbang';
+  const isSwfView = activeView === 'funcorn' || activeView === 'hanbang' || activeView === 'banjeom';
+  const isFuncornView = activeView === 'funcorn' || activeView === 'funcorn_shop';
+  const isHanbangView = activeView === 'hanbang';
+  const isBanjeomView = activeView === 'banjeom';
+
+  const effectiveSaveScope: GameSaveScope = isHanbangView
+    ? 'hanbang'
+    : isBanjeomView
+    ? 'banjeom'
+    : isFuncornView
+    ? 'funcorn'
+    : cloudScope;
+
+  const activeSyncCode =
+    effectiveSaveScope === 'hanbang'
+      ? hanbangCode
+      : effectiveSaveScope === 'banjeom'
+      ? banjeomCode
+      : funcornCode;
 
   const currentSwf = useMemo(() => {
     if (activeView === 'hanbang') {
@@ -83,7 +115,18 @@ export const App: React.FC = () => {
         url: ed.url,
         width: 780,
         height: 680,
-        badge: '780×680 · 24fps',
+        fps: 24,
+        passNickname: false,
+      };
+    }
+    if (activeView === 'banjeom') {
+      const ed = BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
+      return {
+        title: `반점의 제왕 (${ed.label})`,
+        url: ed.url,
+        width: 975,
+        height: 675,
+        fps: 20,
         passNickname: false,
       };
     }
@@ -91,7 +134,7 @@ export const App: React.FC = () => {
       ...FUNCORN_SWF,
       passNickname: true,
     };
-  }, [activeView, hanbangEdition]);
+  }, [activeView, hanbangEdition, banjeomEdition]);
 
   useEffect(() => {
     if (!isSwfView) return;
@@ -175,7 +218,7 @@ export const App: React.FC = () => {
 
   const handleCloudBackup = async () => {
     setBusy(true);
-    const res = await backupSharedObjectsToCloud(syncCode);
+    const res = await backupSharedObjectsToCloud(activeSyncCode, effectiveSaveScope);
     setStatusMsg(res.message);
     setBusy(false);
   };
@@ -184,7 +227,7 @@ export const App: React.FC = () => {
     const saved = savePlayerNickname(nextRaw ?? nickDraft);
     setNickname(saved);
     setNickDraft(saved);
-    setNickMsg(`닉네임을 '${saved}'(으)로 적용했습니다! (펀콘공장 아이디·정산표에 자동 반영)`);
+    setNickMsg(`닉네임을 '${saved}'(으)로 적용했습니다! (펀콘 공장 아이디·정산표에 자동 반영)`);
     if (activeView === 'funcorn') {
       setReloadNonce((n) => n + 1);
     }
@@ -193,41 +236,96 @@ export const App: React.FC = () => {
   const handleCloudRestore = async () => {
     if (!restoreInput.trim()) return;
     setBusy(true);
-    const res = await restoreSharedObjectsFromCloud(restoreInput.trim());
+    const res = await restoreSharedObjectsFromCloud(restoreInput.trim(), effectiveSaveScope);
     setStatusMsg(res.message);
     setBusy(false);
     if (res.restoredCount > 0) {
-      setSyncCodeState(restoreInput.trim().toUpperCase());
-      const restoredNick = readPlayerNickname();
-      setNickname(restoredNick);
-      setNickDraft(restoredNick);
+      const clean = restoreInput.trim().toUpperCase();
+      if (effectiveSaveScope === 'hanbang') {
+        setHanbangCode(clean);
+      } else if (effectiveSaveScope === 'banjeom') {
+        setBanjeomCode(clean);
+      } else {
+        setFuncornCode(clean);
+        const restoredNick = readPlayerNickname();
+        setNickname(restoredNick);
+        setNickDraft(restoredNick);
+      }
+      setRestoreInput('');
       setReloadNonce((n) => n + 1);
     }
   };
 
-  const handleClearLocalSave = () => {
-    if (!window.confirm('이 브라우저의 모든 게임 저장 데이터(SharedObject)를 초기화할까요?')) return;
-    const saved = exportRuffleSharedObjects();
-    for (const key of Object.keys(saved)) {
-      localStorage.removeItem(key);
+  const handleDeleteGameSave = (targetScope: GameSaveScope) => {
+    const gameLabel =
+      targetScope === 'hanbang'
+        ? '한방부르스'
+        : targetScope === 'banjeom'
+        ? '반점의 제왕'
+        : '펀콘 공장';
+    if (
+      !window.confirm(
+        `이 브라우저의 ${gameLabel} 저장 데이터만 삭제할까요?\n(다른 게임의 저장 데이터는 그대로 유지됩니다)`,
+      )
+    ) {
+      return;
     }
-    localStorage.removeItem('funcorn_player_nickname');
-    setNickname(DEFAULT_NICKNAME);
-    setNickDraft(DEFAULT_NICKNAME);
-    setStatusMsg('로컬 세이브를 초기화했습니다.');
+    clearRuffleSharedObjects(targetScope);
+    if (targetScope === 'funcorn') {
+      localStorage.removeItem('funcorn_player_nickname');
+      setNickname(DEFAULT_NICKNAME);
+      setNickDraft(DEFAULT_NICKNAME);
+    }
+    setStatusMsg(`${gameLabel} 저장 데이터를 삭제했습니다.`);
     setReloadNonce((n) => n + 1);
   };
+
+  const handleClearLocalSave = () => handleDeleteGameSave(effectiveSaveScope);
 
   const handleGoHome = () => {
     setActiveView('home');
     setShowNickPanel(false);
+    setStatusMsg(null);
+  };
+
+  const handleLaunchFuncorn = () => {
+    setActiveView('funcorn');
+    setCloudScope('funcorn');
+    setShowCloudPanel(false);
+    setStatusMsg(null);
+  };
+
+  const handleOpenFuncornShop = () => {
+    setActiveView('funcorn_shop');
+    setCloudScope('funcorn');
+    setShowCloudPanel(false);
+    setStatusMsg(null);
   };
 
   const handleLaunchHanbang = (ed?: HanbangEdition) => {
     if (ed) setHanbangEdition(ed);
     setActiveView('hanbang');
+    setCloudScope('hanbang');
     setShowNickPanel(false);
+    setShowCloudPanel(false);
+    setStatusMsg(null);
   };
+
+  const handleLaunchBanjeom = (ed?: BanjeomEdition) => {
+    if (ed) setBanjeomEdition(ed);
+    setActiveView('banjeom');
+    setCloudScope('banjeom');
+    setShowNickPanel(false);
+    setShowCloudPanel(false);
+    setStatusMsg(null);
+  };
+
+  const stageMaxWidth =
+    activeView === 'banjeom'
+      ? 'min(980px, calc((100vh - 155px) * 975 / 675))'
+      : activeView === 'hanbang'
+      ? 'min(860px, calc((100vh - 155px) * 780 / 680))'
+      : 'min(920px, calc((100vh - 155px) * 730 / 520))';
 
   return (
     <div className="swf-app-shell">
@@ -252,14 +350,14 @@ export const App: React.FC = () => {
               <Home size={15} /> 홈
             </button>
 
-            {(activeView === 'funcorn' || activeView === 'funcorn_shop') && (
+            {isFuncornView && (
               <>
                 <button
                   type="button"
                   className={`btn-fun ${activeView === 'funcorn' ? 'btn-gold' : 'btn-white'}`}
                   onClick={() => setActiveView('funcorn')}
                 >
-                  <Sparkles size={15} /> 펀콘 공장 (v1.1)
+                  <Sparkles size={15} /> 펀콘 공장
                 </button>
                 <button
                   type="button"
@@ -271,7 +369,7 @@ export const App: React.FC = () => {
               </>
             )}
 
-            {activeView === 'hanbang' && (
+            {isHanbangView && (
               <>
                 {HANBANG_EDITIONS.map((ed) => (
                   <button
@@ -280,7 +378,22 @@ export const App: React.FC = () => {
                     className={`btn-fun ${hanbangEdition === ed.id ? 'btn-green' : 'btn-white'}`}
                     onClick={() => setHanbangEdition(ed.id)}
                   >
-                    🏥 한방부르스 {ed.shortLabel}
+                    🏥 한방부르스 {ed.label}
+                  </button>
+                ))}
+              </>
+            )}
+
+            {isBanjeomView && (
+              <>
+                {BANJEOM_EDITIONS.map((ed) => (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    className={`btn-fun ${banjeomEdition === ed.id ? 'btn-red' : 'btn-white'}`}
+                    onClick={() => setBanjeomEdition(ed.id)}
+                  >
+                    🍜 반점의 제왕 {ed.label}
                   </button>
                 ))}
               </>
@@ -298,30 +411,45 @@ export const App: React.FC = () => {
                 <FastForward size={15} /> {gameSpeed === 2 ? '2배속 ON' : '1배속'}
               </button>
             )}
-            <button
-              type="button"
-              className={`btn-fun ${showNickPanel ? 'btn-pink' : 'btn-white'}`}
-              onClick={() => {
-                setShowNickPanel((v) => !v);
-                setShowCloudPanel(false);
-                setNickMsg(null);
-                setNickDraft(nickname);
-              }}
-              title="펀콘 공장 아이디(닉네임) 변경"
-            >
-              <UserPen size={15} /> {nickname}
-            </button>
+
+            {/* Funcorn-only Nickname button (hidden inside Hanbang / Banjeom) */}
+            {(activeView === 'home' || isFuncornView) && (
+              <button
+                type="button"
+                className={`btn-fun ${showNickPanel ? 'btn-pink' : 'btn-white'}`}
+                onClick={() => {
+                  setShowNickPanel((v) => !v);
+                  setShowCloudPanel(false);
+                  setNickMsg(null);
+                  setNickDraft(nickname);
+                }}
+                title="펀콘 공장 아이디(닉네임) 변경"
+              >
+                <UserPen size={15} /> {nickname}
+              </button>
+            )}
+
             <button
               type="button"
               className="btn-fun btn-sky"
               onClick={() => {
                 setShowCloudPanel((v) => !v);
                 setShowNickPanel(false);
+                setStatusMsg(null);
+                setRestoreInput('');
               }}
-              title="클라우드 세이브 백업/불러오기"
+              title="현재 게임 전용 클라우드 세이브 백업/불러오기"
             >
-              <CloudUpload size={15} /> 세이브 ({syncCode})
+              <CloudUpload size={15} />{' '}
+              {isHanbangView
+                ? `한방 세이브 (${hanbangCode})`
+                : isBanjeomView
+                ? `반점 세이브 (${banjeomCode})`
+                : isFuncornView
+                ? `펀콘 세이브 (${funcornCode})`
+                : '세이브 관리'}
             </button>
+
             {isSwfView && (
               <>
                 <button
@@ -345,8 +473,8 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Nickname Change Bar */}
-        {showNickPanel && (
+        {/* Funcorn-only Nickname Change Bar */}
+        {showNickPanel && (activeView === 'home' || isFuncornView) && (
           <div className="cloud-panel">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ fontSize: 12.5, fontWeight: 800 }}>
@@ -393,29 +521,106 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Optional Cloud Save Backup/Restore Bar */}
+        {/* Per-Game Isolated Cloud Save Backup/Restore Bar */}
         {showCloudPanel && (
           <div className="cloud-panel">
+            {activeView === 'home' && (
+              <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'funcorn' ? 'btn-gold' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('funcorn');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  🍿 펀콘 공장 세이브
+                </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'hanbang' ? 'btn-green' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('hanbang');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  🏥 한방부르스 세이브
+                </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'banjeom' ? 'btn-red' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('banjeom');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  🍜 반점의 제왕 세이브
+                </button>
+              </div>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ fontSize: 12.5, fontWeight: 800 }}>
-                💾 펀콘 공장(<code>FunittoFlash_Funcorn</code>)과 한방부르스(<code>FunittoFlash</code>) 세이브를 함께 백업·복원합니다.
-                내 코드: <b style={{ color: '#2563eb' }}>{syncCode}</b>
+                {effectiveSaveScope === 'hanbang' ? (
+                  <>
+                    🏥 <b>한방부르스 전용</b> 세이브(<code>FunittoFlash</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#15803d' }}>{hanbangCode}</b>
+                  </>
+                ) : effectiveSaveScope === 'banjeom' ? (
+                  <>
+                    🍜 <b>반점의 제왕 전용</b> 세이브(<code>FunittoFlash_Food</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#dc2626' }}>{banjeomCode}</b>
+                  </>
+                ) : (
+                  <>
+                    🍿 <b>펀콘 공장 전용</b> 세이브(<code>FunittoFlash_Funcorn</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#2563eb' }}>{funcornCode}</b>
+                  </>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button type="button" className="btn-fun btn-green" style={{ padding: '5px 11px', fontSize: 12.5 }} disabled={busy} onClick={handleCloudBackup}>
+                <button
+                  type="button"
+                  className="btn-fun btn-green"
+                  style={{ padding: '5px 11px', fontSize: 12.5 }}
+                  disabled={busy}
+                  onClick={handleCloudBackup}
+                >
                   <CloudUpload size={14} /> 클라우드 백업
                 </button>
                 <input
                   value={restoreInput}
                   onChange={(e) => setRestoreInput(e.target.value)}
-                  placeholder="복원할 코드 (FC-XXXXXX)"
+                  placeholder={
+                    effectiveSaveScope === 'hanbang'
+                      ? '한방 코드 (HB-XXXXXX)'
+                      : effectiveSaveScope === 'banjeom'
+                      ? '반점 코드 (BJ-XXXXXX)'
+                      : '펀콘 코드 (FC-XXXXXX)'
+                  }
                   className="code-input"
                 />
-                <button type="button" className="btn-fun btn-sky" style={{ padding: '5px 11px', fontSize: 12.5 }} disabled={busy || !restoreInput.trim()} onClick={handleCloudRestore}>
+                <button
+                  type="button"
+                  className="btn-fun btn-sky"
+                  style={{ padding: '5px 11px', fontSize: 12.5 }}
+                  disabled={busy || !restoreInput.trim()}
+                  onClick={handleCloudRestore}
+                >
                   <CloudDownload size={14} /> 복원
                 </button>
-                <button type="button" className="btn-fun btn-red" style={{ padding: '5px 10px', fontSize: 12.5 }} onClick={handleClearLocalSave}>
-                  <Trash2 size={14} /> 초기화
+                <button
+                  type="button"
+                  className="btn-fun btn-red"
+                  style={{ padding: '5px 10px', fontSize: 12.5 }}
+                  onClick={handleClearLocalSave}
+                >
+                  <Trash2 size={14} /> 저장 삭제
                 </button>
               </div>
             </div>
@@ -431,23 +636,25 @@ export const App: React.FC = () => {
         {activeView === 'home' ? (
           <HomePortal
             hanbangEdition={hanbangEdition}
+            banjeomEdition={banjeomEdition}
+            saveVersion={reloadNonce}
             onSelectHanbangEdition={setHanbangEdition}
-            onLaunchFuncorn={() => setActiveView('funcorn')}
-            onOpenFuncornShop={() => setActiveView('funcorn_shop')}
+            onSelectBanjeomEdition={setBanjeomEdition}
+            onLaunchFuncorn={handleLaunchFuncorn}
+            onOpenFuncornShop={handleOpenFuncornShop}
             onLaunchHanbang={handleLaunchHanbang}
+            onLaunchBanjeom={handleLaunchBanjeom}
+            onDeleteGameSave={handleDeleteGameSave}
           />
         ) : activeView === 'funcorn_shop' ? (
-          <SpecialShop onGoToGame={() => setActiveView('funcorn')} />
+          <SpecialShop onGoToGame={handleLaunchFuncorn} />
         ) : (
           <div className="swf-frame-wrap">
             <div
               className="swf-stage-box"
               style={{
                 aspectRatio: `${currentSwf.width} / ${currentSwf.height}`,
-                maxWidth:
-                  activeView === 'hanbang'
-                    ? 'min(860px, calc((100vh - 155px) * 780 / 680))'
-                    : 'min(920px, calc((100vh - 155px) * 730 / 520))',
+                maxWidth: stageMaxWidth,
               }}
             >
               {loadError && <div className="swf-error">{loadError}</div>}
@@ -461,7 +668,7 @@ export const App: React.FC = () => {
           <span>
             {activeView === 'home' ? (
               <>
-                현재 화면: <b>홈 (게임 선택)</b> · 총 2개 타이틀 (4개 SWF 에디션)
+                현재 화면: <b>홈 (게임 선택)</b> · 게임별 독립 세이브 지원
               </>
             ) : activeView === 'funcorn_shop' ? (
               <>
@@ -471,17 +678,19 @@ export const App: React.FC = () => {
               <>
                 현재 실행 중: <b>{currentSwf.title}</b> (
                 {gameSpeed === 2
-                  ? `${currentSwf.width}×${currentSwf.height} · 48fps · 2배속`
-                  : currentSwf.badge}
+                  ? `${currentSwf.width}×${currentSwf.height} · ${currentSwf.fps * 2}fps · 2배속`
+                  : `${currentSwf.width}×${currentSwf.height} · ${currentSwf.fps}fps`}
                 )
               </>
             )}
           </span>
           <span>
             {activeView === 'hanbang' ? (
-              <>💡 상단 버튼에서 <b>일반 / Easy / SE</b> 버전을 언제든 전환하고 <b>2배속</b>을 켤 수 있습니다.</>
+              <>💡 한방부르스 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
+            ) : activeView === 'banjeom' ? (
+              <>💡 반점의 제왕 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
             ) : activeView === 'home' ? (
-              <>💡 좌측 상단 <b>FUNITTO ARCADE</b> 로고나 <b>홈</b> 버튼으로 언제든 게임 선택 화면으로 돌아올 수 있습니다.</>
+              <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕의 세이브는 게임별로 완전히 분리 관리됩니다.</>
             ) : (
               <>💡 FUNSHOP 도우미 구인에서 <b>무료 도우미(초급 이하)</b>와 <b>주문·배달 도우미</b>를 바로 선택할 수 있습니다.</>
             )}

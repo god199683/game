@@ -565,7 +565,7 @@ export function purchaseSpecialItem(item: SpecialShopItem): PurchaseResult {
   if (!rec || rec.data.valid !== true) {
     return {
       ok: false,
-      message: '본게임(v1.1)에서 먼저 1일차 이상 진행해 세이브를 만든 뒤 구매할 수 있습니다.',
+      message: '펀콘 공장 본게임에서 먼저 1일차 이상 진행해 세이브를 만든 뒤 구매할 수 있습니다.',
     };
   }
 

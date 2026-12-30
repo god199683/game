@@ -126,7 +126,7 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
           <div className="shop-empty-save">
             <AlertCircle size={18} />
             <span>
-              아직 본게임 세이브 데이터가 없습니다. <b>본게임 (저장가능 v1.1)</b>에서 1일차를 마쳐 <b>fun</b>을 모으면 특수 아이템을 바로 구매할 수 있습니다.
+              아직 본게임 세이브 데이터가 없습니다. <b>펀콘 공장 본게임</b>에서 1일차를 마쳐 <b>fun</b>을 모으면 특수 아이템을 바로 구매할 수 있습니다.
             </span>
           </div>
         )}

@@ -5,58 +5,79 @@ import {
   ShoppingBag,
   Sparkles,
   Stethoscope,
+  Trash2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { numField, readFuncornSol, readPlayerNickname } from '../lib/sol';
+import { GameSaveScope } from '../lib/supabase';
 
 export type HanbangEdition = 'normal' | 'easy' | 'se';
+export type BanjeomEdition = 'normal' | 'easy';
 
 export const HANBANG_EDITIONS: {
   id: HanbangEdition;
   label: string;
-  shortLabel: string;
   desc: string;
   url: string;
-  badgeColor: string;
 }[] = [
   {
     id: 'normal',
-    label: '일반 v2.0',
-    shortLabel: '일반',
-    desc: '원작 밸런스 그대로 즐기는 기본 저장가능 버전',
+    label: '일반',
+    desc: '원작 밸런스 그대로 즐기는 기본 모드',
     url: './swf/hanbang_v2.0.swf',
-    badgeColor: '#2563eb',
   },
   {
     id: 'easy',
-    label: 'Easy v2.0',
-    shortLabel: 'Easy',
-    desc: '부담 없이 여유롭게 즐길 수 있는 이지 모드',
+    label: 'Easy',
+    desc: '부담 없이 여유롭게 즐기는 이지 모드',
     url: './swf/hanbang_easy_v2.0.swf',
-    badgeColor: '#16a34a',
   },
   {
     id: 'se',
-    label: 'SE v2.0',
-    shortLabel: 'SE',
-    desc: '특별 구성으로 즐기는 스페셜 에디션 버전',
+    label: 'SE',
+    desc: '특별 구성으로 즐기는 스페셜 에디션',
     url: './swf/hanbang_se_v2.0.swf',
-    badgeColor: '#db2777',
+  },
+];
+
+export const BANJEOM_EDITIONS: {
+  id: BanjeomEdition;
+  label: string;
+  desc: string;
+  url: string;
+}[] = [
+  {
+    id: 'normal',
+    label: '일반',
+    desc: '원작 밸런스 그대로 즐기는 기본 모드',
+    url: './swf/banjeom_v1.5.swf',
+  },
+  {
+    id: 'easy',
+    label: 'Easy',
+    desc: '여유롭게 중식당을 경영하는 이지 모드',
+    url: './swf/banjeom_easy_v1.5.swf',
   },
 ];
 
 interface HomePortalProps {
   hanbangEdition: HanbangEdition;
+  banjeomEdition: BanjeomEdition;
+  saveVersion: number;
   onSelectHanbangEdition: (ed: HanbangEdition) => void;
+  onSelectBanjeomEdition: (ed: BanjeomEdition) => void;
   onLaunchFuncorn: () => void;
   onOpenFuncornShop: () => void;
   onLaunchHanbang: (ed?: HanbangEdition) => void;
+  onLaunchBanjeom: (ed?: BanjeomEdition) => void;
+  onDeleteGameSave: (scope: GameSaveScope) => void;
 }
 
-function hasHanbangSave(): boolean {
+function hasSharedObjectSave(soName: string): boolean {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.endsWith('/FunittoFlash')) {
+      if (k && (k === soName || k.endsWith(`/${soName}`))) {
         return true;
       }
     }
@@ -68,19 +89,32 @@ function hasHanbangSave(): boolean {
 
 export const HomePortal: React.FC<HomePortalProps> = ({
   hanbangEdition,
+  banjeomEdition,
+  saveVersion,
   onSelectHanbangEdition,
+  onSelectBanjeomEdition,
   onLaunchFuncorn,
   onOpenFuncornShop,
   onLaunchHanbang,
+  onLaunchBanjeom,
+  onDeleteGameSave,
 }) => {
+  void saveVersion;
   const funcornSol = readFuncornSol();
+  const hasFuncornFile = hasSharedObjectSave('FunittoFlash_Funcorn');
   const hasFuncorn = funcornSol?.data?.valid === true;
   const fMoney = numField(funcornSol?.data, 'total_GameMoney', 0);
   const fLevel = numField(funcornSol?.data, 'total_Level', 1);
   const fDay = numField(funcornSol?.data, 'total_Workday', 0);
   const nickname = readPlayerNickname();
-  const hasHanbang = hasHanbangSave();
-  const activeEd = HANBANG_EDITIONS.find((e) => e.id === hanbangEdition) || HANBANG_EDITIONS[0];
+
+  const hasHanbang = hasSharedObjectSave('FunittoFlash');
+  const hasBanjeom = hasSharedObjectSave('FunittoFlash_Food');
+
+  const activeHanbang =
+    HANBANG_EDITIONS.find((e) => e.id === hanbangEdition) || HANBANG_EDITIONS[0];
+  const activeBanjeom =
+    BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
 
   return (
     <div className="home-portal">
@@ -92,11 +126,11 @@ export const HomePortal: React.FC<HomePortalProps> = ({
         </div>
         <h1 className="home-hero-title">추억의 플래시 게임 아케이드</h1>
         <p className="home-hero-sub">
-          원하는 게임을 골라 바로 플레이하세요! 모든 게임은 브라우저 자동 저장 · 클라우드 백업 · 2배속을 지원합니다.
+          원하는 게임을 골라 바로 플레이하세요! 각 게임별 독립 저장 · 클라우드 백업 · 2배속을 지원합니다.
         </p>
       </div>
 
-      {/* Game Cards Grid */}
+      {/* 3 Game Cards Grid */}
       <div className="home-games-grid">
         {/* Game 1: Funcorn Factory */}
         <article className="game-portal-card card-funcorn">
@@ -105,40 +139,54 @@ export const HomePortal: React.FC<HomePortalProps> = ({
             <div className="banner-meta">
               <span className="banner-tag">경영 · 타이쿤</span>
               <h2 className="banner-title">펀콘 공장</h2>
-              <div className="banner-eng">FUNCORN FACTORY · v1.1</div>
+              <div className="banner-eng">FUNCORN FACTORY</div>
             </div>
           </div>
 
           <div className="game-card-body">
             <p className="game-card-desc">
-              옥수수를 튀기고 버터와 달콤가루를 입혀 손님 주문에 맞춰 팝콘을 배달하는 추억의 원작 펀콘 공장!
-              무료 도우미, 주문·배달 도우미, 영구 특수 아이템 상점까지 모두 지원합니다.
+              옥수수를 튀기고 버터·달콤가루를 입혀 주문에 맞춰 팝콘을 배달하는 원작 펀콘 공장!
+              무료·주문 도우미와 영구 특수 상점을 지원합니다.
             </p>
 
             <div className="game-feature-pills">
-              <span className="feat-pill">저장가능 v1.1</span>
+              <span className="feat-pill">자동 저장</span>
               <span className="feat-pill">무료·주문 도우미</span>
               <span className="feat-pill">영구 특수상점</span>
               <span className="feat-pill">닉네임: {nickname}</span>
             </div>
 
-            <div className={`game-save-strip ${hasFuncorn ? 'has-save' : ''}`}>
-              {hasFuncorn ? (
-                <>
-                  💾 저장 데이터: <b>Lv.{fLevel}</b> · <b>{fDay}일째</b> · <b>{fMoney.toLocaleString()} fun</b>
-                </>
-              ) : (
-                <>✨ 새 게임 바로 시작 가능 (730×520 · 24fps)</>
+            <div className={`game-save-strip ${hasFuncorn || hasFuncornFile ? 'has-save' : ''}`}>
+              <span className="save-strip-text">
+                {hasFuncorn ? (
+                  <>
+                    💾 저장됨: <b>Lv.{fLevel}</b> · <b>{fDay}일째</b> · <b>{fMoney.toLocaleString()} fun</b>
+                  </>
+                ) : hasFuncornFile ? (
+                  <>💾 펀콘 공장 저장 파일 있음</>
+                ) : (
+                  <>✨ 새 게임 바로 시작 가능</>
+                )}
+              </span>
+              {(hasFuncorn || hasFuncornFile) && (
+                <button
+                  type="button"
+                  className="save-del-btn"
+                  onClick={() => onDeleteGameSave('funcorn')}
+                  title="펀콘 공장 저장 데이터만 삭제"
+                >
+                  <Trash2 size={12} /> 삭제
+                </button>
               )}
             </div>
           </div>
 
           <div className="game-card-footer">
             <button type="button" className="btn-fun btn-gold game-launch-btn" onClick={onLaunchFuncorn}>
-              <Play size={16} /> 펀콘 공장 실행
+              <Play size={16} /> 실행하기
             </button>
             <button type="button" className="btn-fun btn-pink" onClick={onOpenFuncornShop}>
-              <ShoppingBag size={15} /> 특수 상점
+              <ShoppingBag size={15} /> 상점
             </button>
           </div>
         </article>
@@ -147,49 +195,57 @@ export const HomePortal: React.FC<HomePortalProps> = ({
         <article className="game-portal-card card-hanbang">
           <div className="game-card-banner banner-hanbang">
             <div className="banner-emoji-wrap">
-              <Stethoscope size={34} />
+              <Stethoscope size={32} />
             </div>
             <div className="banner-meta">
               <span className="banner-tag tag-hanbang">한의원 · 경영</span>
               <h2 className="banner-title">한방부르스</h2>
-              <div className="banner-eng">HANBANG BLUES · v2.0</div>
+              <div className="banner-eng">HANBANG BLUES</div>
             </div>
           </div>
 
           <div className="game-card-body">
             <p className="game-card-desc">
               퍼니또의 명작 한의원 경영 게임 한방부르스!
-              일반(원작), Easy(이지), SE(스페셜 에디션) 3가지 저장가능 v2.0 버전을 원하는 대로 골라 바로 실행할 수 있습니다.
+              일반, Easy, SE 중 원하는 모드를 골라 바로 실행할 수 있습니다.
             </p>
 
-            {/* Edition Picker */}
             <div className="edition-picker">
               <div className="edition-picker-label">
-                <Sparkles size={13} /> 실행할 버전 선택
+                <Sparkles size={13} /> 모드 선택
               </div>
-              <div className="edition-btn-row">
-                {HANBANG_EDITIONS.map((ed) => {
-                  const selected = ed.id === hanbangEdition;
-                  return (
-                    <button
-                      key={ed.id}
-                      type="button"
-                      className={`edition-pill ${selected ? 'active' : ''}`}
-                      onClick={() => onSelectHanbangEdition(ed.id)}
-                    >
-                      {ed.label}
-                    </button>
-                  );
-                })}
+              <div className="edition-btn-row cols-3">
+                {HANBANG_EDITIONS.map((ed) => (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    className={`edition-pill ${ed.id === hanbangEdition ? 'active' : ''}`}
+                    onClick={() => onSelectHanbangEdition(ed.id)}
+                  >
+                    {ed.label}
+                  </button>
+                ))}
               </div>
-              <div className="edition-desc">{activeEd.desc}</div>
+              <div className="edition-desc">{activeHanbang.desc}</div>
             </div>
 
             <div className={`game-save-strip ${hasHanbang ? 'has-save' : ''}`}>
-              {hasHanbang ? (
-                <>💾 한방부르스 저장 데이터(<code>FunittoFlash</code>) 보유 중</>
-              ) : (
-                <>✨ 저장가능 v2.0 · 3가지 에디션 지원 (780×680 · 24fps)</>
+              <span className="save-strip-text">
+                {hasHanbang ? (
+                  <>💾 한방부르스 저장 데이터 보유 중</>
+                ) : (
+                  <>✨ 자동 저장 지원 · 3가지 모드</>
+                )}
+              </span>
+              {hasHanbang && (
+                <button
+                  type="button"
+                  className="save-del-btn"
+                  onClick={() => onDeleteGameSave('hanbang')}
+                  title="한방부르스 저장 데이터만 삭제"
+                >
+                  <Trash2 size={12} /> 삭제
+                </button>
               )}
             </div>
           </div>
@@ -200,7 +256,77 @@ export const HomePortal: React.FC<HomePortalProps> = ({
               className="btn-fun btn-green game-launch-btn"
               onClick={() => onLaunchHanbang(hanbangEdition)}
             >
-              <Play size={16} /> 한방부르스 ({activeEd.shortLabel}) 실행
+              <Play size={16} /> 한방부르스 ({activeHanbang.label}) 실행
+            </button>
+          </div>
+        </article>
+
+        {/* Game 3: King of Banjeom */}
+        <article className="game-portal-card card-banjeom">
+          <div className="game-card-banner banner-banjeom">
+            <div className="banner-emoji-wrap">
+              <UtensilsCrossed size={32} />
+            </div>
+            <div className="banner-meta">
+              <span className="banner-tag tag-banjeom">중식당 · 경영</span>
+              <h2 className="banner-title">반점의 제왕</h2>
+              <div className="banner-eng">KING OF BANJEOM</div>
+            </div>
+          </div>
+
+          <div className="game-card-body">
+            <p className="game-card-desc">
+              짜장면·짬뽕·탕수육을 요리해 최고의 중식당을 키워가는 반점의 제왕!
+              일반 모드와 Easy 모드를 선택해 즐길 수 있습니다.
+            </p>
+
+            <div className="edition-picker picker-banjeom">
+              <div className="edition-picker-label label-banjeom">
+                <Sparkles size={13} /> 모드 선택
+              </div>
+              <div className="edition-btn-row cols-2">
+                {BANJEOM_EDITIONS.map((ed) => (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    className={`edition-pill pill-banjeom ${ed.id === banjeomEdition ? 'active' : ''}`}
+                    onClick={() => onSelectBanjeomEdition(ed.id)}
+                  >
+                    {ed.label}
+                  </button>
+                ))}
+              </div>
+              <div className="edition-desc">{activeBanjeom.desc}</div>
+            </div>
+
+            <div className={`game-save-strip ${hasBanjeom ? 'has-save' : ''}`}>
+              <span className="save-strip-text">
+                {hasBanjeom ? (
+                  <>💾 반점의 제왕 저장 데이터 보유 중</>
+                ) : (
+                  <>✨ 자동 저장 지원 · 2가지 모드</>
+                )}
+              </span>
+              {hasBanjeom && (
+                <button
+                  type="button"
+                  className="save-del-btn"
+                  onClick={() => onDeleteGameSave('banjeom')}
+                  title="반점의 제왕 저장 데이터만 삭제"
+                >
+                  <Trash2 size={12} /> 삭제
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="game-card-footer">
+            <button
+              type="button"
+              className="btn-fun btn-red game-launch-btn"
+              onClick={() => onLaunchBanjeom(banjeomEdition)}
+            >
+              <Play size={16} /> 반점의 제왕 ({activeBanjeom.label}) 실행
             </button>
           </div>
         </article>
