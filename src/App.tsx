@@ -3,6 +3,7 @@ import {
   Check,
   CloudDownload,
   CloudUpload,
+  FastForward,
   Maximize2,
   RefreshCw,
   ShoppingBag,
@@ -38,6 +39,8 @@ declare global {
       };
       config?: Record<string, unknown>;
     };
+    __setGameSpeed?: (speed: 1 | 2) => number;
+    __getGameSpeed?: () => number;
   }
 }
 
@@ -59,6 +62,7 @@ export const App: React.FC = () => {
   const [nickname, setNickname] = useState(() => readPlayerNickname());
   const [nickDraft, setNickDraft] = useState(() => readPlayerNickname());
   const [nickMsg, setNickMsg] = useState<string | null>(null);
+  const [gameSpeed, setGameSpeed] = useState<1 | 2>(1);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -140,6 +144,12 @@ export const App: React.FC = () => {
     setBusy(false);
   };
 
+  const handleToggleSpeed = () => {
+    const next: 1 | 2 = gameSpeed === 1 ? 2 : 1;
+    window.__setGameSpeed?.(next);
+    setGameSpeed(next);
+  };
+
   const handleSaveNickname = (nextRaw?: string) => {
     const saved = savePlayerNickname(nextRaw ?? nickDraft);
     setNickname(saved);
@@ -201,6 +211,15 @@ export const App: React.FC = () => {
           </div>
 
           <div className="tool-actions">
+            {activeTab === 'game' && (
+              <button
+                className={`btn-fun ${gameSpeed === 2 ? 'btn-pink' : 'btn-white'}`}
+                onClick={handleToggleSpeed}
+                title="게임 진행 속도 전환 (1배속 / 2배속)"
+              >
+                <FastForward size={15} /> {gameSpeed === 2 ? '2배속 ON' : '1배속'}
+              </button>
+            )}
             <button
               className={`btn-fun ${showNickPanel ? 'btn-pink' : 'btn-white'}`}
               onClick={() => {
@@ -349,7 +368,8 @@ export const App: React.FC = () => {
           <span>
             {activeTab === 'game' ? (
               <>
-                현재 실행 중: <b>{GAME_SWF.title}</b> ({GAME_SWF.badge})
+                현재 실행 중: <b>{GAME_SWF.title}</b> (
+                {gameSpeed === 2 ? '730×520 · 48fps · 2배속' : GAME_SWF.badge})
               </>
             ) : (
               <>

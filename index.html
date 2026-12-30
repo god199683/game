@@ -11,6 +11,49 @@
       rel="stylesheet"
     />
     <script>
+      (function () {
+        var realPerfNow = performance.now.bind(performance);
+        var realRAF = window.requestAnimationFrame.bind(window);
+        var speed = 1;
+        var lastReal = realPerfNow();
+        var virtualTime = lastReal;
+
+        function getVirtualNow() {
+          var now = realPerfNow();
+          var dt = now - lastReal;
+          if (dt > 0) {
+            virtualTime += Math.min(dt, 100) * speed;
+            lastReal = now;
+          }
+          return virtualTime;
+        }
+
+        try {
+          Object.defineProperty(performance, 'now', {
+            configurable: true,
+            writable: true,
+            value: getVirtualNow,
+          });
+        } catch (e) {
+          performance.now = getVirtualNow;
+        }
+
+        window.requestAnimationFrame = function (cb) {
+          return realRAF(function () {
+            cb(getVirtualNow());
+          });
+        };
+
+        window.__setGameSpeed = function (nextSpeed) {
+          getVirtualNow();
+          speed = nextSpeed === 2 ? 2 : 1;
+          return speed;
+        };
+        window.__getGameSpeed = function () {
+          return speed;
+        };
+      })();
+
       window.RufflePlayer = window.RufflePlayer || {};
       window.RufflePlayer.config = {
         publicPath: './ruffle/',
