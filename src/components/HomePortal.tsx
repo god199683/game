@@ -24,19 +24,19 @@ export const HANBANG_EDITIONS: {
     id: 'normal',
     label: '일반',
     desc: '원작 밸런스 그대로 즐기는 기본 모드',
-    url: './swf/hanbang_v2.0.swf',
+    url: './swf/hanbang_v2.0.swf?v=20261230r',
   },
   {
     id: 'easy',
     label: 'Easy',
     desc: '부담 없이 여유롭게 즐기는 이지 모드',
-    url: './swf/hanbang_easy_v2.0.swf',
+    url: './swf/hanbang_easy_v2.0.swf?v=20261230r',
   },
   {
     id: 'se',
     label: 'SE',
     desc: '특별 구성으로 즐기는 스페셜 에디션',
-    url: './swf/hanbang_se_v2.0.swf',
+    url: './swf/hanbang_se_v2.0.swf?v=20261230r',
   },
 ];
 
