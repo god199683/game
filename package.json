@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ruffle-rs/ruffle": "^0.2.0-nightly.2026.12.29",
+    "@ruffle-rs/ruffle": "^0.8.0",
     "@supabase/supabase-js": "^2.49.4",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
