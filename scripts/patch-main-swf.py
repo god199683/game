@@ -1,27 +1,19 @@
 """
-Patches the original Funcorn Factory v1.1 SWF (funcorn_v1.1.swf) using ONLY genuine original
-Funitto vector character sprites & native animations:
-  - Preserves original paid Butter/Sweet helper prices (고급 100k/120k, 초급 50k/60k) untouched.
-  - Exports original vector sprites via ExportAssets:
-      * orig_bt   (Sprite 265: original FUNSHOP Butter Helper)
-      * orig_sw   (Sprite 308: original FUNSHOP Sweet Helper)
-      * orig_boy  (Sprite 122: original Intro boy character for FUNSHOP card)
-      * orig_box  (Sprite 752: original Popcorn Box box1/box2/box3 + mc_funny)
-      * orig_char (Sprite 887: original 4-direction animated Funitto character)
-  - FUNSHOP (Frame 20 '도우미 구인', x=368, y=362, w=330, h=84):
-      3 native Funitto cards displaying the actual original characters with distinct free/tier tints:
-      [버터 무료 (초급↓ · 0 fun)]  [달콤 무료 (초급↓ · 0 fun)]  [주문·배달 도우미 (없음 / 무료 0 / 초급 4만 / 고급 8만)]
-  - GameStart (Frame 30):
-      * Free Butter / Sweet helpers keep the ACTUAL original animated mc_btHelper / mc_swHelper
-        visible with real arm/brush/sugar/sleep animations + apprentice Color transform + '무료' badge
-        and below-초급 nap rate.
-      * Order & Popcorn Delivery Helper uses the ACTUAL original animated character (orig_char)
-        with real left/right/front walking animations (c_left / c_right / c_front + char.play())
-        carrying a real original popcorn box (orig_box) in a true 4-state workflow:
-          State 0 (DECIDE): Priority 1 = take waiting customer's order FIRST; Priority 2 = fetch matching popcorn
-          State 1 (WALK_TO_ORDER): physically walks to waiting customer -> takes order (visitorOrder{n} = true)
-          State 2 (WALK_TO_TRAY): physically walks to popcorn tray -> packs EXACT ordered size (1/2/3인분)
-          State 3 (WALK_TO_DELIVER): physically carries that exact popcorn box to that exact customer -> delivers!
+Patches the original Funcorn Factory v1.1 SWF (funcorn_v1.1.swf):
+1. Keeps the original base player character (mc_char / Sprite 887) 100% untouched!
+2. Preserves original paid Butter/Sweet helper prices (고급 100k/120k, 초급 50k/60k) untouched.
+3. Clones 100% SILENT 1-frame FUNSHOP portrait previews (orig_bt, orig_sw, orig_boy) with all StartSound
+   tags stripped so FUNSHOP never triggers background snoring/shaker audio loops.
+4. Injects FUNSHOP (Frame 20 '도우미 구인') native 3-card helper panel:
+   - ★ 버터 무료 (초급↓ · 0 fun), ★ 달콤 무료 (초급↓ · 0 fun), 주문·배달 도우미 (없음 / 무료 0 / 초급 4만 / 고급 8만)
+5. Injects GameStart (Frame 30) animated helpers:
+   - Free Butter / Sweet helpers use original animated mc_btHelper / mc_swHelper (mint tint + '무료' tag)
+     and actively butter/sprinkle corn with a clean, silent, self-waking 2-second rest every 10 seconds
+     (never stuck sleeping forever, zero snoring sound spam!).
+   - Order & Delivery Helper uses cloned animated original character (orig_char, Sprite 2887, zero StartSound)
+     carrying real orig_box in a 4-state AI:
+     Priority 1 = walk to customer & take order FIRST -> Priority 2 = walk to tray, pack exact ordered size,
+     walk back & deliver matching popcorn box!
 """
 
 import struct
@@ -41,6 +33,229 @@ def make_swf_tag(tag_type, payload):
     return header + payload
 
 
+class BitWriter:
+    def __init__(self):
+        self.bits = []
+
+    def write_ub(self, nbits, val):
+        for i in range(nbits - 1, -1, -1):
+            self.bits.append((val >> i) & 1)
+
+    def write_sb(self, nbits, val):
+        if val < 0:
+            val = (1 << nbits) + val
+        self.write_ub(nbits, val)
+
+    def align(self):
+        while len(self.bits) % 8 != 0:
+            self.bits.append(0)
+
+    def to_bytes(self):
+        self.align()
+        out = bytearray()
+        for i in range(0, len(self.bits), 8):
+            byte = 0
+            for j in range(8):
+                byte = (byte << 1) | self.bits[i + j]
+            out.append(byte)
+        return bytes(out)
+
+
+def bits_needed_signed(*vals):
+    m = max(abs(v) for v in vals) if vals else 0
+    if m == 0:
+        return 1
+    nb = 1
+    while (1 << (nb - 1)) <= m:
+        nb += 1
+    return nb + 1
+
+
+def encode_matrix(scale_x=1.0, scale_y=1.0, tx=0, ty=0):
+    bw = BitWriter()
+    if scale_x != 1.0 or scale_y != 1.0:
+        bw.write_ub(1, 1)
+        sx = int(round(scale_x * 65536))
+        sy = int(round(scale_y * 65536))
+        nb = bits_needed_signed(sx, sy)
+        bw.write_ub(5, nb)
+        bw.write_sb(nb, sx)
+        bw.write_sb(nb, sy)
+    else:
+        bw.write_ub(1, 0)
+    bw.write_ub(1, 0)
+    nt = bits_needed_signed(tx, ty)
+    bw.write_ub(5, nt)
+    bw.write_sb(nt, tx)
+    bw.write_sb(nt, ty)
+    return bw.to_bytes()
+
+
+def clone_silent_preview_sprites(tags, root_ids, offset=3000):
+    """
+    Clones sprite subtrees for FUNSHOP preview portraits with ALL StartSound (Tag 15) removed
+    and every sprite frozen on frame 1 (except Sprite 122 which stops on frame 48 where the boy stands),
+    so FUNSHOP portraits look 100% original and emit ZERO sound or runaway sleep animations!
+    """
+    by_id = {}
+    for t, d in tags:
+        if t in (2, 22, 32, 83, 39):
+            by_id[struct.unpack_from("<H", d, 0)[0]] = (t, bytes(d))
+
+    needed = []
+    seen = set()
+    sprite_ids = set()
+
+    def collect(cid):
+        if cid in seen or cid not in by_id:
+            return
+        seen.add(cid)
+        t, d = by_id[cid]
+        if t == 39:
+            sprite_ids.add(cid)
+            sp = 4
+            while sp < len(d):
+                sh = struct.unpack_from("<H", d, sp)[0]; sp += 2
+                st = sh >> 6; sl = sh & 0x3F
+                if sl == 0x3F:
+                    sl = struct.unpack_from("<I", d, sp)[0]; sp += 4
+                sd = d[sp : sp + sl]; sp += sl
+                if st in (26, 70) and (sd[0] & 2):
+                    collect(struct.unpack_from("<H", sd, 3)[0])
+                if st == 0:
+                    break
+            needed.append(cid)
+
+    for rid in root_ids:
+        collect(rid)
+
+    cloned_tags = []
+    stop_do = make_swf_tag(12, b"\x07\x00")  # Stop; End
+    for cid in needed:
+        _, d = by_id[cid]
+        out_sp = bytearray(struct.pack("<HH", cid + offset, struct.unpack_from("<H", d, 2)[0]))
+        sp = 4
+        frame_idx = 1
+        inserted_stop = False
+        while sp < len(d):
+            sh = struct.unpack_from("<H", d, sp)[0]; sp += 2
+            st = sh >> 6; sl = sh & 0x3F
+            if sl == 0x3F:
+                sl = struct.unpack_from("<I", d, sp)[0]; sp += 4
+            sd = bytearray(d[sp : sp + sl]); sp += sl
+            if st == 15:
+                # Strip StartSound completely!
+                continue
+            if st in (26, 70) and (sd[0] & 2):
+                cc = struct.unpack_from("<H", sd, 3)[0]
+                if cc in sprite_ids:
+                    struct.pack_into("<H", sd, 3, cc + offset)
+            if st == 1:
+                # Freeze every preview sprite except 122 (which FUNSHOP jumps to frame 48) on frame 1!
+                if cid != 122 and frame_idx == 1 and not inserted_stop:
+                    out_sp.extend(stop_do)
+                    inserted_stop = True
+                frame_idx += 1
+            out_sp.extend(make_swf_tag(st, bytes(sd)))
+            if st == 0:
+                break
+        cloned_tags.append([39, out_sp])
+    return cloned_tags
+
+
+def clone_boy_helper_sprite(tags, offset=2000):
+    """
+    Clones the original c_front (736) & c_left/c_right (778) character graph (with all StartSound stripped)
+    into Sprite 2887 (exported as orig_char) for the Order & Delivery Helper.
+    """
+    by_id = {}
+    for t, d in tags:
+        if t in (2, 22, 32, 83, 39):
+            by_id[struct.unpack_from("<H", d, 0)[0]] = (t, bytes(d))
+
+    needed = []
+    seen = set()
+
+    def collect(cid):
+        if cid in seen or cid not in by_id:
+            return
+        seen.add(cid)
+        t, d = by_id[cid]
+        if t == 39:
+            sp = 4
+            while sp < len(d):
+                sh = struct.unpack_from("<H", d, sp)[0]; sp += 2
+                st = sh >> 6; sl = sh & 0x3F
+                if sl == 0x3F:
+                    sl = struct.unpack_from("<I", d, sp)[0]; sp += 4
+                sd = d[sp : sp + sl]; sp += sl
+                if st == 26 and (sd[0] & 2):
+                    collect(struct.unpack_from("<H", sd, 3)[0])
+                if st == 0:
+                    break
+        needed.append(cid)
+
+    collect(736)
+    collect(778)
+
+    cloned_tags = []
+    for cid in needed:
+        t, d = by_id[cid]
+        nb = bytearray(d)
+        struct.pack_into("<H", nb, 0, cid + offset)
+        if t == 39:
+            out_sp = bytearray(nb[:4])
+            sp = 4
+            while sp < len(d):
+                sh = struct.unpack_from("<H", d, sp)[0]; sp += 2
+                st = sh >> 6; sl = sh & 0x3F
+                if sl == 0x3F:
+                    sl = struct.unpack_from("<I", d, sp)[0]; sp += 4
+                sd = bytearray(d[sp : sp + sl]); sp += sl
+                if st == 15:
+                    continue
+                if st == 26 and (sd[0] & 2):
+                    cc = struct.unpack_from("<H", sd, 3)[0]
+                    if cc in seen:
+                        struct.pack_into("<H", sd, 3, cc + offset)
+                out_sp.extend(make_swf_tag(st, bytes(sd)))
+                if st == 0:
+                    break
+            nb = out_sp
+        cloned_tags.append([t, nb])
+
+    def place_char(cid, flip_x=False):
+        flags = 0x22 | (0x04 if flip_x else 0x00)
+        p = bytearray(struct.pack("<BHH", flags, 1, cid))
+        if flip_x:
+            p.extend(encode_matrix(-1.0, 1.0, 0, 0))
+        p.extend(b"char\x00")
+        return make_swf_tag(26, bytes(p))
+
+    stop_do = make_swf_tag(12, b"\x07\x00")
+    rem1 = make_swf_tag(28, struct.pack("<H", 1))
+    sbody = bytearray(struct.pack("<HH", 2887, 3))
+    sbody.extend(make_swf_tag(43, b"c_front\x00"))
+    sbody.extend(place_char(736 + offset, False))
+    sbody.extend(stop_do)
+    sbody.extend(make_swf_tag(1, b""))
+    sbody.extend(make_swf_tag(43, b"c_left\x00"))
+    sbody.extend(rem1)
+    sbody.extend(place_char(778 + offset, True))
+    sbody.extend(stop_do)
+    sbody.extend(make_swf_tag(1, b""))
+    sbody.extend(make_swf_tag(43, b"c_right\x00"))
+    sbody.extend(rem1)
+    sbody.extend(place_char(778 + offset, False))
+    sbody.extend(stop_do)
+    sbody.extend(make_swf_tag(1, b""))
+    sbody.extend(make_swf_tag(0, b""))
+
+    cloned_tags.append([39, sbody])
+    return cloned_tags
+
+
+# ---------- Minimal, exact AS2 Bytecode Assembler ----------
 class AS2Builder:
     def __init__(self):
         self.code = bytearray()
@@ -171,36 +386,21 @@ def emit_attach_sprite(b, parent_fn, link_name, inst_name, depth, x, y, scale_pc
 
 
 def emit_color_tint(b, target_fn, ra, ga, ba, rb, gb, bb):
-    """Apply AS2 Color.setTransform({ra,ga,ba,rb,gb,bb,aa:100,ab:0}) cleanly."""
-    # _ct = {ra:..., ga:..., ba:..., rb:..., gb:..., bb:..., aa:100, ab:0}
     b.push_str("_ct")
     for k, v in [("ra", ra), ("ga", ga), ("ba", ba), ("rb", rb), ("gb", gb), ("bb", bb), ("aa", 100), ("ab", 0)]:
         b.push_str(k); b.push_int(v)
     b.push_int(8)
-    b.op(0x43)  # InitObject
+    b.op(0x43)
     b.op(0x1D)
-
-    # _co = new Color(target)
     b.push_str("_co")
     target_fn()
     b.push_int(1)
     b.new_obj("Color", 1)
     b.op(0x1D)
-
-    # _co.setTransform(_ct)
     b.get_var("_ct"); b.push_int(1); b.get_var("_co"); b.call_method("setTransform", 1); b.op(0x17)
 
 
 def build_funshop_panel_doaction():
-    """
-    Injected on Frame 20 (Store / FUNSHOP) right before ShowFrame.
-    Positioned inside '도우미 구인' below '고용하기' and above '시작하기':
-      x = 368, y = 362, w = 330, h = 84
-    Uses ACTUAL original Funitto vector sprites:
-      - Card 1: orig_bt (Sprite 265) with free mint apprentice tint -> 버터 무료 (초급↓ · 0 fun)
-      - Card 2: orig_sw (Sprite 308) with free mint apprentice tint -> 달콤 무료 (초급↓ · 0 fun)
-      - Card 3: orig_boy (Sprite 122 stopped at popped-up frame) with live tier tint -> 주문·배달 도우미
-    """
     b = AS2Builder()
 
     b.push_int(0); emit_root_get(b, "mc_extraHelperPanel"); b.call_method("removeMovieClip", 0); b.op(0x17)
@@ -213,65 +413,60 @@ def build_funshop_panel_doaction():
         b.get_var("_root"); b.push_str(vname); b.push_int(default_val); b.set_member()
         b.label(f"init_ok_{vname}")
 
-    # Reset paid orderHelperTier (2 or 3) on re-entering FUNSHOP so player isn't auto-charged next day
-    emit_root_get(b, "orderHelperTier"); b.push_int(1); b.op(0x67); b.jump_if_not("keep_tier")
-    b.get_var("_root"); b.push_str("orderHelperTier"); b.push_int(0); b.set_member()
-    b.label("keep_tier")
     b.get_var("_root"); b.push_str("extraHelperErr"); b.push_str(""); b.set_member()
 
     b.push_str("pnl")
-    b.push_int(9990); b.push_str("mc_extraHelperPanel"); b.push_int(2)
-    b.get_var("_root"); b.call_method("createEmptyMovieClip", 2)
+    b.push_int(9990); b.push_str("mc_extraHelperPanel"); b.push_int(2); b.get_var("_root"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
     b.get_var("pnl"); b.push_str("_x"); b.push_int(368); b.set_member()
     b.get_var("pnl"); b.push_str("_y"); b.push_int(362); b.set_member()
+    emit_draw_box(b, lambda: b.get_var("pnl"), 330, 84, 0xFFF5FA, 0xF472B6, 2, 100)
 
-    emit_draw_box(b, lambda: b.get_var("pnl"), 330, 84, 0xFFF7FA, 0xF472B6, 2, 100)
-
-    # ---- Card 1: 무료 버터 도우미 (Actual original Butter Helper Sprite 265!) ----
+    # Card 1: ★ 버터 무료 (Silent cloned orig_bt)
     b.push_str("c1")
     b.push_int(10); b.push_str("cardFreeBt"); b.push_int(2); b.get_var("pnl"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
     b.get_var("c1"); b.push_str("_x"); b.push_int(4); b.set_member()
     b.get_var("c1"); b.push_str("_y"); b.push_int(4); b.set_member()
-    # Attach orig_bt (Sprite 265) scaled cleanly and centered inside Card 1
-    emit_attach_sprite(b, lambda: b.get_var("c1"), "orig_bt", "pic", 2, 41, 28, 33)
+    emit_attach_sprite(b, lambda: b.get_var("c1"), "orig_bt", "pic", 2, 41, 25, 36)
     emit_color_tint(b, lambda: (b.get_var("c1"), b.get_member("pic")), 92, 100, 95, -4, 14, 6)
-    emit_make_tf(b, lambda: b.get_var("c1"), "t1", 3, 0, 44, 82, 16, "★ 버터 무료", 10, 0x15803D, True, "center")
-    emit_make_tf(b, lambda: b.get_var("c1"), "t2", 4, 0, 58, 82, 16, "초급↓ · OFF", 9, 0x64748B, True, "center")
+    emit_make_tf(b, lambda: b.get_var("c1"), "t1", 3, 2, 46, 78, 15, "★ 버터 무료", 10, 0x15803D, True, "center")
+    emit_make_tf(b, lambda: b.get_var("c1"), "t2", 4, 2, 60, 78, 14, "초급↓ · OFF", 9, 0x64748B, True, "center")
 
     cb1 = AS2Builder()
-    cb1.get_var("_root"); cb1.push_str("extraHelperErr"); cb1.push_str(""); cb1.set_member()
-    emit_root_get(cb1, "freeBtHelper"); cb1.push_int(1); cb1.op(0x49); cb1.jump_if("b_off")
-    cb1.get_var("_root"); cb1.push_str("freeBtHelper"); cb1.push_int(1); cb1.set_member(); cb1.jump("b_ref")
-    cb1.label("b_off")
+    emit_root_get(cb1, "freeBtHelper"); cb1.push_int(1); cb1.op(0x49); cb1.jump_if("fbt_off")
+    cb1.get_var("_root"); cb1.push_str("freeBtHelper"); cb1.push_int(1); cb1.set_member()
+    cb1.jump("fbt_ref")
+    cb1.label("fbt_off")
     cb1.get_var("_root"); cb1.push_str("freeBtHelper"); cb1.push_int(0); cb1.set_member()
-    cb1.label("b_ref")
+    cb1.label("fbt_ref")
+    cb1.get_var("_root"); cb1.push_str("extraHelperErr"); cb1.push_str(""); cb1.set_member()
     cb1.push_int(0); cb1.get_var("_root"); cb1.call_method("refreshExtraHelperUI", 0); cb1.op(0x17)
     b.get_var("c1"); b.push_str("onRelease"); b.def_func_anon(cb1.finish(with_end=False)); b.set_member()
 
-    # ---- Card 2: 무료 달콤 도우미 (Actual original Sweet Helper Sprite 308!) ----
+    # Card 2: ★ 달콤 무료 (Silent cloned orig_sw)
     b.push_str("c2")
     b.push_int(11); b.push_str("cardFreeSw"); b.push_int(2); b.get_var("pnl"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
     b.get_var("c2"); b.push_str("_x"); b.push_int(90); b.set_member()
     b.get_var("c2"); b.push_str("_y"); b.push_int(4); b.set_member()
-    emit_attach_sprite(b, lambda: b.get_var("c2"), "orig_sw", "pic", 2, 41, 27, 36)
+    emit_attach_sprite(b, lambda: b.get_var("c2"), "orig_sw", "pic", 2, 41, 25, 36)
     emit_color_tint(b, lambda: (b.get_var("c2"), b.get_member("pic")), 92, 100, 95, -4, 14, 6)
-    emit_make_tf(b, lambda: b.get_var("c2"), "t1", 3, 0, 44, 82, 16, "★ 달콤 무료", 10, 0x15803D, True, "center")
-    emit_make_tf(b, lambda: b.get_var("c2"), "t2", 4, 0, 58, 82, 16, "초급↓ · OFF", 9, 0x64748B, True, "center")
+    emit_make_tf(b, lambda: b.get_var("c2"), "t1", 3, 2, 46, 78, 15, "★ 달콤 무료", 10, 0x15803D, True, "center")
+    emit_make_tf(b, lambda: b.get_var("c2"), "t2", 4, 2, 60, 78, 14, "초급↓ · OFF", 9, 0x64748B, True, "center")
 
     cb2 = AS2Builder()
-    cb2.get_var("_root"); cb2.push_str("extraHelperErr"); cb2.push_str(""); cb2.set_member()
-    emit_root_get(cb2, "freeSwHelper"); cb2.push_int(1); cb2.op(0x49); cb2.jump_if("s_off")
-    cb2.get_var("_root"); cb2.push_str("freeSwHelper"); cb2.push_int(1); cb2.set_member(); cb2.jump("s_ref")
-    cb2.label("s_off")
+    emit_root_get(cb2, "freeSwHelper"); cb2.push_int(1); cb2.op(0x49); cb2.jump_if("fsw_off")
+    cb2.get_var("_root"); cb2.push_str("freeSwHelper"); cb2.push_int(1); cb2.set_member()
+    cb2.jump("fsw_ref")
+    cb2.label("fsw_off")
     cb2.get_var("_root"); cb2.push_str("freeSwHelper"); cb2.push_int(0); cb2.set_member()
-    cb2.label("s_ref")
+    cb2.label("fsw_ref")
+    cb2.get_var("_root"); cb2.push_str("extraHelperErr"); cb2.push_str(""); cb2.set_member()
     cb2.push_int(0); cb2.get_var("_root"); cb2.call_method("refreshExtraHelperUI", 0); cb2.op(0x17)
     b.get_var("c2"); b.push_str("onRelease"); b.def_func_anon(cb2.finish(with_end=False)); b.set_member()
 
-    # ---- Card 3: 주문·배달 도우미 (Actual original Funitto Boy Sprite 122!) ----
+    # Card 3: 주문·배달 도우미 (Silent cloned orig_boy)
     b.push_str("c3")
     b.push_int(12); b.push_str("cardOrd"); b.push_int(2); b.get_var("pnl"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
@@ -279,7 +474,6 @@ def build_funshop_panel_doaction():
     b.get_var("c3"); b.push_str("_y"); b.push_int(4); b.set_member()
     emit_draw_box(b, lambda: b.get_var("c3"), 150, 76, 0xF0F9FF, 0x38BDF8, 2, 100)
 
-    # Attach original boy sprite (Sprite 122, stopped at frame 48 smiling pose, centered cleanly in left slot!)
     emit_attach_sprite(b, lambda: b.get_var("c3"), "orig_boy", "pic", 2, -2, 6, 18)
     b.push_int(48); b.push_int(1); b.get_var("c3"); b.get_member("pic"); b.call_method("gotoAndStop", 1); b.op(0x17)
 
@@ -312,10 +506,8 @@ def build_funshop_panel_doaction():
     make_ord_btn("b2", 12, 48, 39, 46, 17, "초급4만", 2, 40000)
     make_ord_btn("b3", 13, 98, 39, 48, 17, "고급8만", 3, 80000)
 
-    # ---- _root.refreshExtraHelperUI() ----
     rb = AS2Builder()
 
-    # Card 1
     rb.push_str("_c"); emit_root_get(rb, "mc_extraHelperPanel"); rb.get_member("cardFreeBt"); rb.op(0x1D)
     emit_root_get(rb, "freeBtHelper"); rb.push_int(1); rb.op(0x49); rb.jump_if("c1_on")
     emit_draw_box(rb, lambda: rb.get_var("_c"), 82, 76, 0xFFFFFF, 0xCBD5E1, 2, 100)
@@ -328,7 +520,6 @@ def build_funshop_panel_doaction():
     rb.get_var("_c"); rb.get_member("t2"); rb.push_str("textColor"); rb.push_int(0x15803D); rb.set_member()
     rb.label("c1_end")
 
-    # Card 2
     rb.push_str("_c"); emit_root_get(rb, "mc_extraHelperPanel"); rb.get_member("cardFreeSw"); rb.op(0x1D)
     emit_root_get(rb, "freeSwHelper"); rb.push_int(1); rb.op(0x49); rb.jump_if("c2_on")
     emit_draw_box(rb, lambda: rb.get_var("_c"), 82, 76, 0xFFFFFF, 0xCBD5E1, 2, 100)
@@ -341,13 +532,10 @@ def build_funshop_panel_doaction():
     rb.get_var("_c"); rb.get_member("t2"); rb.push_str("textColor"); rb.push_int(0x15803D); rb.set_member()
     rb.label("c2_end")
 
-    # Card 3: dynamic tier tint on orig_boy portrait!
     rb.push_str("_c3"); emit_root_get(rb, "mc_extraHelperPanel"); rb.get_member("cardOrd"); rb.op(0x1D)
-
     emit_root_get(rb, "orderHelperTier"); rb.push_int(3); rb.op(0x49); rb.jump_if("tint_t3")
     emit_root_get(rb, "orderHelperTier"); rb.push_int(2); rb.op(0x49); rb.jump_if("tint_t2")
     emit_root_get(rb, "orderHelperTier"); rb.push_int(1); rb.op(0x49); rb.jump_if("tint_t1")
-    # Tier 0 (dimmed neutral)
     rb.get_var("_c3"); rb.get_member("pic"); rb.push_str("_alpha"); rb.push_int(55); rb.set_member()
     emit_color_tint(rb, lambda: (rb.get_var("_c3"), rb.get_member("pic")), 100, 100, 100, 0, 0, 0)
     rb.jump("tint_done")
@@ -364,7 +552,6 @@ def build_funshop_panel_doaction():
     emit_color_tint(rb, lambda: (rb.get_var("_c3"), rb.get_member("pic")), 100, 92, 96, 18, 4, 12)
     rb.label("tint_done")
 
-    # Style 4 tier buttons
     for bname, bw, bh, tier_val, fill_c, line_c in [
         ("b0", 46, 17, 0, 0x475569, 0x0F172A),
         ("b1", 48, 17, 1, 0x16A34A, 0x14532D),
@@ -412,15 +599,14 @@ def build_funshop_panel_doaction():
 
 def build_free_limiter_enterframe():
     """
-    Keeps the ACTUAL original animated mc_btHelper & mc_swHelper visible with full original
-    working & sleeping animations, applies free-tier apprentice mint tint once mounted, and
-    triggers slightly more frequent naps than paid 초급 (below-초급 free tier!).
+    Free Butter & Sweet helpers (below 초급) actively butter/sprinkle corn!
+    To differentiate Free from paid 초급 WITHOUT ever getting stuck asleep AND with ZERO snoring sound spam:
+    - Work actively awake for 240 frames (10s), then take a brief SILENT 48-frame (2s) rest (sleep=true, badge='휴식'),
+      then automatically wake back up (sleep=false, badge='무료') and resume working!
     """
     b = AS2Builder()
-
     emit_root_get(b, "gameStat"); b.push_str("Playing"); b.op(0x49); b.jump_if_not("lim_done")
 
-    # Apply Color transform once on frame 1 after mc_btHelper / mc_swHelper have mounted!
     b.get_var("_tinted"); b.push_int(1); b.op(0x49); b.jump_if("after_tint")
     b.push_str("_tinted"); b.push_int(1); b.op(0x1D)
     emit_root_get(b, "_usingFreeBt"); b.push_int(1); b.op(0x49); b.jump_if_not("tint_sw")
@@ -430,89 +616,70 @@ def build_free_limiter_enterframe():
     emit_color_tint(b, lambda: emit_root_get(b, "mc_swHelper"), 92, 100, 95, -4, 14, 6)
     b.label("after_tint")
 
-    # Periodic below-초급 nap trigger (every 96 frames ~4.0s)
+    # Cycle _lt from 0..287: [0..239] = active work (awake!), [240..287] = brief silent 2s rest
     b.push_str("_lt"); b.get_var("_lt"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.get_var("_lt"); b.push_int(96); b.op(0x48); b.jump_if("lim_done")
+
+    # At frame 240: start brief silent rest (NO gotoAndPlay("sleep") so zero snoring sound!)
+    b.get_var("_lt"); b.push_int(240); b.op(0x49); b.jump_if_not("chk_wake")
+    emit_root_get(b, "_usingFreeBt"); b.push_int(1); b.op(0x49); b.jump_if_not("rest_sw")
+    emit_root_get(b, "mc_btHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(True); b.set_member()
+    emit_root_get(b, "mc_freeBtTag"); b.get_member("t"); b.push_str("text"); b.push_str("휴식"); b.set_member()
+    emit_root_get(b, "mc_freeBtTag"); b.get_member("t"); b.push_str("textColor"); b.push_int(0xB45309); b.set_member()
+    b.label("rest_sw")
+    emit_root_get(b, "_usingFreeSw"); b.push_int(1); b.op(0x49); b.jump_if_not("lim_done")
+    emit_root_get(b, "mc_swHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(True); b.set_member()
+    emit_root_get(b, "mc_freeSwTag"); b.get_member("t"); b.push_str("text"); b.push_str("휴식"); b.set_member()
+    emit_root_get(b, "mc_freeSwTag"); b.get_member("t"); b.push_str("textColor"); b.push_int(0xB45309); b.set_member()
+    b.jump("lim_done")
+
+    # At frame 288: wake right back up and reset cycle!
+    b.label("chk_wake")
+    b.get_var("_lt"); b.push_int(288); b.op(0x48); b.jump_if("lim_done")
     b.push_str("_lt"); b.push_int(0); b.op(0x1D)
 
-    emit_root_get(b, "_usingFreeBt"); b.push_int(1); b.op(0x49); b.jump_if_not("nap_sw")
-    b.push_int(2); b.op(0x30); b.push_int(0); b.op(0x49); b.jump_if_not("nap_sw")
-    emit_root_get(b, "mc_btHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(True); b.set_member()
-    b.push_str("sleep"); b.push_int(1); emit_root_get(b, "mc_btHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.call_method("gotoAndPlay", 1); b.op(0x17)
+    emit_root_get(b, "_usingFreeBt"); b.push_int(1); b.op(0x49); b.jump_if_not("wake_sw")
+    emit_root_get(b, "mc_btHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(False); b.set_member()
+    b.push_str("normal"); b.push_int(1); emit_root_get(b, "mc_btHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.call_method("gotoAndStop", 1); b.op(0x17)
+    emit_root_get(b, "mc_freeBtTag"); b.get_member("t"); b.push_str("text"); b.push_str("무료"); b.set_member()
+    emit_root_get(b, "mc_freeBtTag"); b.get_member("t"); b.push_str("textColor"); b.push_int(0x15803D); b.set_member()
 
-    b.label("nap_sw")
+    b.label("wake_sw")
     emit_root_get(b, "_usingFreeSw"); b.push_int(1); b.op(0x49); b.jump_if_not("lim_done")
-    b.push_int(2); b.op(0x30); b.push_int(0); b.op(0x49); b.jump_if_not("lim_done")
-    emit_root_get(b, "mc_swHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(True); b.set_member()
-    b.push_str("sleep"); b.push_int(1); emit_root_get(b, "mc_swHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.call_method("gotoAndPlay", 1); b.op(0x17)
+    emit_root_get(b, "mc_swHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.push_str("sleep"); b.push_bool(False); b.set_member()
+    b.push_str("normal"); b.push_int(1); emit_root_get(b, "mc_swHelper"); b.get_member("mc_face"); b.get_member("mc_expression"); b.call_method("gotoAndPlay", 1); b.op(0x17)
+    emit_root_get(b, "mc_freeSwTag"); b.get_member("t"); b.push_str("text"); b.push_str("무료"); b.set_member()
+    emit_root_get(b, "mc_freeSwTag"); b.get_member("t"); b.push_str("textColor"); b.push_int(0x15803D); b.set_member()
 
     b.label("lim_done")
     return b.finish(with_end=False)
 
 
 def build_order_helper_enterframe():
-    """
-    True 4-state physical walking + order-first + exact-order delivery AI for mc_orderHelperWrap
-    (using ACTUAL original animated Sprite 887 'orig_char' + original Sprite 752 'orig_box'!):
-
-      State 0 (DECIDE):
-        Priority 1 -> Find waiting customer whose order has NOT been taken (stat=='stay' && !visitorOrder{n})
-                      -> walk to customer slot n (State 1: WALK_TO_ORDER)
-        Priority 2 -> Find ordered customer (stat=='stay' && visitorOrder{n}==true && !visitorGetBox{n} && !mc_sellBox{n}._visible)
-                      whose exact order size ord (1/2/3) is available in mc_fnTray AND matching box in inventory
-                      -> walk to popcorn tray x=540 (State 2: WALK_TO_TRAY)
-        Otherwise  -> walk to standby x=468, face front ('배달 대기')
-
-      State 1 (WALK_TO_ORDER):
-        Physically walks left/right with real walking legs to mc_sellBox{_targetSlot}._x!
-        Arrives -> faces customer (c_front), waits _workDelay -> takes order (_root['visitorOrder'+slot] = true)!
-        Returns to State 0.
-
-      State 2 (WALK_TO_TRAY):
-        Physically walks right with real walking legs to popcorn tray (x=540)!
-        Arrives -> waits _workDelay -> re-verifies customer still waiting + !hoseWorking + tray.num >= _targetOrd + box > 0
-        -> deducts 1 real box + pulls _targetOrd real servings from mc_fnTray
-        -> displays carryBox (orig_box: box1/box2/box3 filled with real popcorn!) in helper's hands
-        -> switches to State 3 (WALK_TO_DELIVER) heading to mc_sellBox{_targetSlot}._x!
-
-      State 3 (WALK_TO_DELIVER):
-        Physically walks left carrying visible popcorn box to mc_sellBox{_targetSlot}._x!
-        Arrives -> faces customer (c_front), hides carryBox, places exact matching box onto mc_sellBox{slot}
-        (or if that slot filled/left while walking, checks for another customer wanting the exact same _targetOrd!),
-        plays giveFunny sound, returns to State 0!
-    """
     b = AS2Builder()
 
     emit_root_get(b, "gameStat"); b.push_str("Playing"); b.op(0x49); b.jump_if_not("eh_done")
 
-    # Local ref to wrapper clip: w = _root.mc_orderHelperWrap
     b.push_str("w"); emit_root_get(b, "mc_orderHelperWrap"); b.op(0x1D)
 
-    # One-time setup on first Playing frame (since orig_char / orig_box are defined on Frame 30!)
     b.get_var("_mounted"); b.push_int(1); b.op(0x49); b.jump_if("is_mounted")
     b.push_str("_mounted"); b.push_int(1); b.op(0x1D)
 
-    # Attach actual original animated character (orig_char = Sprite 887) inside w!
+    # Attach silent cloned original boy helper character (orig_char = Sprite 2887)
     b.push_int(1); b.push_str("body"); b.push_str("orig_char"); b.push_int(3); b.get_var("w"); b.call_method("attachMovie", 3); b.op(0x17)
     b.push_str("c_front"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
     b.push_int(1); b.push_int(1); b.get_var("w"); b.get_member("body"); b.get_member("char"); b.call_method("gotoAndStop", 1); b.op(0x17)
 
-    # Apply distinct uniform tint by tier so player & helper are clearly distinguishable
     b.get_var("_tier"); b.push_int(3); b.op(0x49); b.jump_if("mt_t3")
     b.get_var("_tier"); b.push_int(2); b.op(0x49); b.jump_if("mt_t2")
-    # Tier 1 무료: Soft mint apprentice uniform tint (natural skin tone preserved)
-    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 92, 100, 94, -4, 14, 6)
+    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 90, 100, 92, -6, 18, 6)
     b.jump("mt_box")
     b.label("mt_t2")
-    # Tier 2 초급: Sky-blue uniform tint
-    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 90, 96, 100, -4, 8, 22)
+    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 88, 96, 100, -4, 10, 24)
     b.jump("mt_box")
     b.label("mt_t3")
-    # Tier 3 고급: Warm gold/pink ace uniform tint
-    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 100, 92, 96, 18, 4, 12)
+    emit_color_tint(b, lambda: (b.get_var("w"), b.get_member("body")), 100, 90, 96, 20, 4, 14)
 
     b.label("mt_box")
-    # Attach actual original popcorn box (orig_box = Sprite 752) in hands!
     b.push_int(5); b.push_str("carryBox"); b.push_str("orig_box"); b.push_int(3); b.get_var("w"); b.call_method("attachMovie", 3); b.op(0x17)
     b.get_var("w"); b.get_member("carryBox"); b.push_str("_x"); b.push_int(0); b.set_member()
     b.get_var("w"); b.get_member("carryBox"); b.push_str("_y"); b.push_int(8); b.set_member()
@@ -522,66 +689,51 @@ def build_order_helper_enterframe():
 
     b.label("is_mounted")
 
-    # Compute maxT = (itemFunction7 > 0) ? 5 : 4
     emit_root_get(b, "itemFunction7"); b.push_int(0); b.op(0x67); b.jump_if("mt5")
     b.push_str("maxT"); b.push_int(4); b.op(0x1D); b.jump("mt_done")
     b.label("mt5")
     b.push_str("maxT"); b.push_int(5); b.op(0x1D)
     b.label("mt_done")
 
-    # ---- Helper subroutine: smooth horizontal movement toward _tx with REAL walking legs ----
-    # dx = _tx - w._x
+    # Smooth movement toward _tx with real walking animation (only transition frames on direction change!)
     b.push_str("dx"); b.get_var("_tx"); b.get_var("w"); b.get_member("_x"); b.op(0x0B); b.op(0x1D)
     b.push_str("_arrived"); b.push_int(0); b.op(0x1D)
 
-    # If dx > _speed -> step right
     b.get_var("dx"); b.get_var("_speed"); b.op(0x67); b.jump_if("step_right")
-    # If dx < -_speed -> step left
     b.get_var("dx"); b.push_int(0); b.get_var("_speed"); b.op(0x0B); b.op(0x48); b.jump_if("step_left")
 
-    # Arrived! Snap to _tx, face front, stop walking legs
     b.get_var("w"); b.push_str("_x"); b.get_var("_tx"); b.set_member()
     b.push_str("_arrived"); b.push_int(1); b.op(0x1D)
-    b.get_var("_dir"); b.push_str("F"); b.op(0x49); b.jump_if("stop_legs")
+    b.get_var("_dir"); b.push_str("F"); b.op(0x49); b.jump_if("move_done")
     b.push_str("_dir"); b.push_str("F"); b.op(0x1D)
     b.push_str("c_front"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
-    b.label("stop_legs")
     b.push_int(1); b.push_int(1); b.get_var("w"); b.get_member("body"); b.get_member("char"); b.call_method("gotoAndStop", 1); b.op(0x17)
     b.jump("move_done")
 
     b.label("step_right")
     b.get_var("w"); b.push_str("_x"); b.get_var("w"); b.get_member("_x"); b.get_var("_speed"); b.op(0x47); b.set_member()
-    b.get_var("_dir"); b.push_str("R"); b.op(0x49); b.jump_if("play_legs")
+    b.get_var("_dir"); b.push_str("R"); b.op(0x49); b.jump_if("move_done")
     b.push_str("_dir"); b.push_str("R"); b.op(0x1D)
     b.push_str("c_right"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
-    b.jump("play_legs")
+    b.jump("move_done")
 
     b.label("step_left")
     b.get_var("w"); b.push_str("_x"); b.get_var("w"); b.get_member("_x"); b.get_var("_speed"); b.op(0x0B); b.set_member()
-    b.get_var("_dir"); b.push_str("L"); b.op(0x49); b.jump_if("play_legs")
+    b.get_var("_dir"); b.push_str("L"); b.op(0x49); b.jump_if("move_done")
     b.push_str("_dir"); b.push_str("L"); b.op(0x1D)
     b.push_str("c_left"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
 
-    b.label("play_legs")
-    # Trigger walking cycle on body.char!
-    b.get_var("w"); b.get_member("body"); b.get_member("char"); b.get_member("_currentframe")
-    b.push_int(1); b.op(0x49); b.jump_if_not("move_done")
-    b.push_int(0); b.get_var("w"); b.get_member("body"); b.get_member("char"); b.call_method("play", 0); b.op(0x17)
-
     b.label("move_done")
 
-    # ---- STATE MACHINE DISPATCH ----
     b.get_var("_state"); b.push_int(1); b.op(0x49); b.jump_if("st_order")
     b.get_var("_state"); b.push_int(2); b.op(0x49); b.jump_if("st_tray")
     b.get_var("_state"); b.push_int(3); b.op(0x49); b.jump_if("st_deliver")
 
-    # ==================== STATE 0: DECIDE (ORDER FIRST, THEN MATCH-ORDER DELIVERY!) ====================
-    # Throttle scan lightly (every 6 frames)
+    # STATE 0: DECIDE (Priority 1: Take order first -> Priority 2: Fetch matching popcorn)
     b.push_str("_scan"); b.get_var("_scan"); b.push_int(1); b.op(0x47); b.op(0x1D)
     b.get_var("_scan"); b.push_int(6); b.op(0x48); b.jump_if("eh_done")
     b.push_str("_scan"); b.push_int(0); b.op(0x1D)
 
-    # PRIORITY 1: Find any waiting customer who hasn't ordered yet! (주문을 먼저 받기!)
     b.push_str("n"); b.push_int(1); b.op(0x1D)
     b.label("p1_loop")
     b.get_var("n"); b.get_var("maxT"); b.op(0x67); b.jump_if("p1_end")
@@ -589,7 +741,6 @@ def build_order_helper_enterframe():
     b.get_var("mc"); b.get_member("stat"); b.push_str("stay"); b.op(0x49); b.jump_if_not("p1_next")
     emit_root_get_dyn(b, "visitorOrder", "n"); b.push_bool(True); b.op(0x49); b.jump_if("p1_next")
 
-    # Found customer waiting to order -> walk to their counter seat!
     b.push_str("_targetSlot"); b.get_var("n"); b.op(0x1D)
     b.push_str("_tx"); emit_root_get_dyn(b, "mc_sellBox", "n"); b.get_member("_x"); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
@@ -602,7 +753,6 @@ def build_order_helper_enterframe():
     b.jump("p1_loop")
     b.label("p1_end")
 
-    # PRIORITY 2: Find ordered customer whose EXACT ordered size is ready in mc_fnTray + matching box in stock!
     b.push_str("n"); b.push_int(1); b.op(0x1D)
     b.label("p2_loop")
     b.get_var("n"); b.get_var("maxT"); b.op(0x67); b.jump_if("p2_idle")
@@ -614,7 +764,6 @@ def build_order_helper_enterframe():
     emit_root_get_dyn(b, "visitorGetBox", "n"); b.push_bool(True); b.op(0x49); b.jump_if("p2_next")
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("p2_next")
 
-    # Read exact order count from mc.mc_stayGauge.mc_fnicon._currentframe (10=1, 20=2, 30=3)
     b.push_str("ff")
     b.get_var("mc"); b.get_member("mc_stayGauge"); b.get_member("mc_fnicon"); b.get_member("_currentframe")
     b.op(0x1D)
@@ -628,9 +777,7 @@ def build_order_helper_enterframe():
     b.push_str("ord"); b.push_int(1); b.op(0x1D)
 
     b.label("p2_chk")
-    # Check tray has enough servings for this exact order
     emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("ord"); b.op(0x48); b.jump_if("p2_next")
-    # Check matching box size stock
     b.get_var("ord"); b.push_int(3); b.op(0x49); b.jump_if("p2_b3")
     b.get_var("ord"); b.push_int(2); b.op(0x49); b.jump_if("p2_b2")
     emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x48); b.jump_if("p2_next"); b.jump("p2_go")
@@ -640,7 +787,6 @@ def build_order_helper_enterframe():
     emit_root_get(b, "itemMaterial3"); b.push_int(1); b.op(0x48); b.jump_if("p2_next")
 
     b.label("p2_go")
-    # Head to popcorn tray to pack EXACT ordered size for _targetSlot!
     b.push_str("_targetSlot"); b.get_var("n"); b.op(0x1D)
     b.push_str("_targetOrd"); b.get_var("ord"); b.op(0x1D)
     b.push_str("_tx"); b.push_int(540); b.op(0x1D)
@@ -658,13 +804,12 @@ def build_order_helper_enterframe():
     b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("주문·배달 대기"); b.set_member()
     b.jump("eh_done")
 
-    # ==================== STATE 1: WALK_TO_ORDER -> TAKE ORDER ====================
+    # STATE 1: WALK_TO_ORDER
     b.label("st_order")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
     b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
     b.get_var("_wait"); b.get_var("_workDelay"); b.op(0x48); b.jump_if("eh_done")
 
-    # Take order if customer is still standing there waiting!
     b.push_str("mc"); emit_root_get_dyn(b, "mc_visitor", "_targetSlot"); b.op(0x1D)
     b.get_var("mc"); b.get_member("stat"); b.push_str("stay"); b.op(0x49); b.jump_if_not("ord_back0")
     b.get_var("_root"); b.push_str("visitorOrder"); b.get_var("_targetSlot"); b.op(0x47); b.push_bool(True); b.set_member()
@@ -673,16 +818,14 @@ def build_order_helper_enterframe():
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
-    # ==================== STATE 2: WALK_TO_TRAY -> PACK EXACT ORDERED POPCORN ====================
+    # STATE 2: WALK_TO_TRAY -> PACK EXACT ORDERED POPCORN
     b.label("st_tray")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
     b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
     b.get_var("_wait"); b.get_var("_workDelay"); b.op(0x48); b.jump_if("eh_done")
 
-    # Wait if player is currently using hose
     emit_root_get(b, "mc_fnTray"); b.get_member("hoseWorking"); b.push_bool(True); b.op(0x49); b.jump_if("eh_done")
 
-    # Re-verify customer still waiting & ordered & box not already placed
     b.push_str("mc"); emit_root_get_dyn(b, "mc_visitor", "_targetSlot"); b.op(0x1D)
     b.push_str("mcBox"); emit_root_get_dyn(b, "mc_sellBox", "_targetSlot"); b.op(0x1D)
     b.get_var("mc"); b.get_member("stat"); b.push_str("stay"); b.op(0x49); b.jump_if_not("tray_abort")
@@ -690,12 +833,10 @@ def build_order_helper_enterframe():
     emit_root_get_dyn(b, "visitorGetBox", "_targetSlot"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
 
-    # Re-verify tray servings & box stock
     emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("_targetOrd"); b.op(0x48); b.jump_if("tray_abort")
 
     b.get_var("_targetOrd"); b.push_int(3); b.op(0x49); b.jump_if("tb_3")
     b.get_var("_targetOrd"); b.push_int(2); b.op(0x49); b.jump_if("tb_2")
-    # ord == 1 (소)
     emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x48); b.jump_if("tray_abort")
     b.get_var("_root"); b.push_str("itemMaterial5"); emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x0B); b.set_member()
     b.get_var("_root"); b.push_str("usedBoxNum1"); emit_root_get(b, "usedBoxNum1"); b.push_int(1); b.op(0x47); b.set_member()
@@ -719,7 +860,6 @@ def build_order_helper_enterframe():
     emit_root_get(b, "mc_getBox3"); b.push_str("_visible"); b.push_bool(False); b.set_member()
 
     b.label("tb_done")
-    # Pull _targetOrd servings from mc_fnTray into _carryQual & _carryFrames
     b.push_str("_carryQual"); b.push_int(0); b.op(0x1D)
     b.push_str("_carryFrames"); b.push_int(0); b.op(0x42); b.op(0x1D)
     b.push_str("s"); b.push_int(0); b.op(0x1D)
@@ -751,14 +891,12 @@ def build_order_helper_enterframe():
     b.jump("tp_loop")
     b.label("tp_end")
 
-    # Show REAL original popcorn box in helper's hands matching _targetOrd!
     b.push_str("cb"); b.get_var("w"); b.get_member("carryBox"); b.op(0x1D)
     b.push_str("box"); b.get_var("_targetOrd"); b.op(0x47); b.push_int(1); b.get_var("cb"); b.call_method("gotoAndStop", 1); b.op(0x17)
     b.push_str("funny"); b.get_var("_targetOrd"); b.op(0x47); b.push_str("_"); b.op(0x47); b.get_var("_targetOrd"); b.op(0x47)
     b.push_int(1); b.get_var("cb"); b.get_member("mc_funny"); b.call_method("gotoAndStop", 1); b.op(0x17)
     b.get_var("cb"); b.push_str("_visible"); b.push_bool(True); b.set_member()
 
-    # Now walk to customer _targetSlot to deliver!
     b.push_str("_tx"); emit_root_get_dyn(b, "mc_sellBox", "_targetSlot"); b.get_member("_x"); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
     b.push_str("_state"); b.push_int(3); b.op(0x1D)
@@ -769,14 +907,12 @@ def build_order_helper_enterframe():
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
-    # ==================== STATE 3: WALK_TO_DELIVER -> SET EXACT BOX ON CUSTOMER'S COUNTER ====================
+    # STATE 3: WALK_TO_DELIVER
     b.label("st_deliver")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
 
-    # Hide carryBox in hands
     b.get_var("w"); b.get_member("carryBox"); b.push_str("_visible"); b.push_bool(False); b.set_member()
 
-    # Verify target slot is still open & matches _targetOrd; if not, check if any other slot wants _targetOrd!
     b.push_str("dSlot"); b.get_var("_targetSlot"); b.op(0x1D)
     b.push_str("mcBox"); emit_root_get_dyn(b, "mc_sellBox", "dSlot"); b.op(0x1D)
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("del_abort")
@@ -813,13 +949,6 @@ def build_order_helper_enterframe():
 
 
 def build_gamestart_doaction():
-    """
-    Runs on Frame 30 (GameStart) right after FrameLabel 'GameStart' (before mc_btHelper/mc_swHelper mount):
-    1. Cleans up FUNSHOP panel & old clips
-    2. Activates original mc_btHelper / mc_swHelper in free below-초급 mode (grade=0 + mint tint + '무료' tag)
-    3. Deducts paid Order/Delivery fee if selected, creates mc_orderHelperWrap (depth 948) and
-       mounts the 4-state physical walking + order-first + exact-delivery controller!
-    """
     b = AS2Builder()
 
     for cname in ("mc_extraHelperPanel", "mc_autoOrderHelper", "mc_freeTierLimiter", "mc_freeBtTag", "mc_freeSwTag", "mc_orderHelperWrap"):
@@ -828,7 +957,6 @@ def build_gamestart_doaction():
     b.get_var("_root"); b.push_str("_usingFreeBt"); b.push_int(0); b.set_member()
     b.get_var("_root"); b.push_str("_usingFreeSw"); b.push_int(0); b.set_member()
 
-    # --- Free Butter Helper (keeps REAL animated mc_btHelper visible + '무료' tag!) ---
     emit_root_get(b, "freeBtHelper"); b.push_int(1); b.op(0x49); b.jump_if_not("skip_fbt")
     emit_root_get(b, "itemHelper1"); b.push_int(1); b.op(0x49); b.jump_if("skip_fbt")
     b.get_var("_root"); b.push_str("itemHelper1"); b.push_int(1); b.set_member()
@@ -844,7 +972,6 @@ def build_gamestart_doaction():
     emit_make_tf(b, lambda: b.get_var("btg"), "t", 2, 0, 0, 40, 15, "무료", 10, 0x15803D, True, "center")
     b.label("skip_fbt")
 
-    # --- Free Sweet Helper (keeps REAL animated mc_swHelper visible + '무료' tag!) ---
     emit_root_get(b, "freeSwHelper"); b.push_int(1); b.op(0x49); b.jump_if_not("skip_fsw")
     emit_root_get(b, "itemHelper2"); b.push_int(1); b.op(0x49); b.jump_if("skip_fsw")
     b.get_var("_root"); b.push_str("itemHelper2"); b.push_int(1); b.set_member()
@@ -860,7 +987,6 @@ def build_gamestart_doaction():
     emit_make_tf(b, lambda: b.get_var("stg"), "t", 2, 0, 0, 40, 15, "무료", 10, 0x15803D, True, "center")
     b.label("skip_fsw")
 
-    # Mount free-tier tint + nap limiter if either free helper is active
     emit_root_get(b, "_usingFreeBt"); b.push_int(1); b.op(0x49); b.jump_if("mount_lim")
     emit_root_get(b, "_usingFreeSw"); b.push_int(1); b.op(0x49); b.jump_if_not("skip_lim")
     b.label("mount_lim")
@@ -872,25 +998,24 @@ def build_gamestart_doaction():
     b.get_var("lmc"); b.push_str("onEnterFrame"); b.def_func_anon(build_free_limiter_enterframe()); b.set_member()
     b.label("skip_lim")
 
-    # --- Order & Delivery Helper (Real Animated Original Funitto Character!) ---
     b.push_str("ot"); emit_root_get(b, "orderHelperTier"); b.op(0x1D)
     b.get_var("ot"); b.push_int(1); b.op(0x48); b.jump_if("all_done")
 
     b.push_str("ocost"); b.push_int(0); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(3); b.op(0x1D)   # Tier 1 무료: slow walk (3px/f)
-    b.push_str("odel"); b.push_int(28); b.op(0x1D)  # Tier 1 무료: 1.2s pause
+    b.push_str("ospd"); b.push_int(4); b.op(0x1D)
+    b.push_str("odel"); b.push_int(18); b.op(0x1D)
 
     b.get_var("ot"); b.push_int(2); b.op(0x49); b.jump_if_not("chk_t3")
     b.push_str("ocost"); b.push_int(40000); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(6); b.op(0x1D)   # Tier 2 초급: brisk walk (6px/f)
-    b.push_str("odel"); b.push_int(10); b.op(0x1D)  # Tier 2 초급: 0.4s pause
+    b.push_str("ospd"); b.push_int(7); b.op(0x1D)
+    b.push_str("odel"); b.push_int(8); b.op(0x1D)
     b.jump("pay_ord")
 
     b.label("chk_t3")
     b.get_var("ot"); b.push_int(3); b.op(0x49); b.jump_if_not("pay_ord")
     b.push_str("ocost"); b.push_int(80000); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(10); b.op(0x1D)  # Tier 3 고급: dash (10px/f)
-    b.push_str("odel"); b.push_int(3); b.op(0x1D)   # Tier 3 고급: instant!
+    b.push_str("ospd"); b.push_int(11); b.op(0x1D)
+    b.push_str("odel"); b.push_int(2); b.op(0x1D)
 
     b.label("pay_ord")
     b.get_var("ocost"); b.push_int(0); b.op(0x67); b.jump_if_not("launch_ord")
@@ -901,19 +1026,17 @@ def build_gamestart_doaction():
 
     b.label("fallback_free")
     b.push_str("ot"); b.push_int(1); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(3); b.op(0x1D)
-    b.push_str("odel"); b.push_int(28); b.op(0x1D)
+    b.push_str("ospd"); b.push_int(4); b.op(0x1D)
+    b.push_str("odel"); b.push_int(18); b.op(0x1D)
 
     b.label("launch_ord")
-    # Create isolated character wrapper at depth 948 (right beside mc_char at 950, behind counter at 1128!)
     b.push_str("ow")
     b.push_int(948); b.push_str("mc_orderHelperWrap"); b.push_int(2); b.get_var("_root"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
     b.get_var("ow"); b.push_str("_x"); b.push_int(468); b.set_member()
     b.get_var("ow"); b.push_str("_y"); b.push_int(316); b.set_member()
-    # Isolated helper boxHoldStat=false so Sprite 778 inside orig_char never collides with player's boxHoldStat!
     b.get_var("ow"); b.push_str("boxHoldStat"); b.push_bool(False); b.set_member()
-    # Clean status badge well above spiky hair (-76 px)
+
     b.push_str("obg")
     b.push_int(9); b.push_str("tagBg"); b.push_int(2); b.get_var("ow"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
@@ -922,7 +1045,6 @@ def build_gamestart_doaction():
     emit_draw_box(b, lambda: b.get_var("obg"), 84, 16, 0xFFFFFF, 0x38BDF8, 1, 90)
     emit_make_tf(b, lambda: b.get_var("ow"), "tag", 10, -42, -74, 84, 16, "주문·배달 대기", 9, 0x0F172A, True, "center")
 
-    # Mount 4-state AI controller
     b.push_str("hmc")
     b.push_int(9998); b.push_str("mc_autoOrderHelper"); b.push_int(2); b.get_var("_root"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
@@ -973,25 +1095,37 @@ def patch_swf():
         if t == 0:
             break
 
-    # 1) Export original Intro boy (122) + FUNSHOP Butter (265) & Sweet (308) on Frame 20 before ShowFrame
+    # 1) Clone 100% SILENT 1-frame FUNSHOP portraits (122, 265, 308 -> +3000)
+    silent_preview_tags = clone_silent_preview_sprites(tags, [122, 265, 308], offset=3000)
+    print(f"Cloned silent FUNSHOP preview sprites ({len(silent_preview_tags)} tags, all StartSound stripped)")
+
+    # 2) Clone untouched original boy (c_front/c_left/c_right) into IDs 2690..2887 for Order & Delivery Helper
+    #    (while keeping player base character mc_char / Sprite 887 100% original and untouched!)
+    boy_helper_tags = clone_boy_helper_sprite(tags, offset=2000)
+    print(f"Cloned silent animated helper character ({len(boy_helper_tags)} tags -> Sprite 2887)")
+
+    # 3) On Frame 20 (Store / FUNSHOP): insert silent preview sprites + ExportAssets + FUNSHOP panel DoAction
     store_idx = next(i for i, (t, d) in enumerate(tags) if t == 43 and d.startswith(b"Store\x00"))
     store_show_idx = next(i for i in range(store_idx, len(tags)) if tags[i][0] == 1)
-    tags.insert(store_show_idx, make_export_assets_tag([(122, "orig_boy"), (265, "orig_bt"), (308, "orig_sw")]))
+    for off, stg in enumerate(silent_preview_tags):
+        tags.insert(store_show_idx + off, stg)
+    ins = store_show_idx + len(silent_preview_tags)
+    tags.insert(ins, make_export_assets_tag([(3122, "orig_boy"), (3265, "orig_bt"), (3308, "orig_sw")]))
     funshop_bytes = build_funshop_panel_doaction()
-    tags.insert(store_show_idx + 1, [12, bytearray(funshop_bytes)])
-    print(f"Exported orig_boy/orig_bt/orig_sw & injected FUNSHOP panel ({len(funshop_bytes)} bytes)")
+    tags.insert(ins + 1, [12, bytearray(funshop_bytes)])
 
-    # 2) On Frame 30 (GameStart):
+    # 4) On Frame 30 (GameStart):
     #    - Inject GameStart DoAction right after FrameLabel 'GameStart' (before mc_btHelper/mc_swHelper)
-    #    - Export orig_box (752) & orig_char (887) right before Frame 30's ShowFrame (after both are defined!)
+    #    - Insert cloned boy helper tags (2690..2887) + ExportAssets orig_box (752) & orig_char (2887) before ShowFrame
     gamestart_idx = next(i for i, (t, d) in enumerate(tags) if t == 43 and d.startswith(b"GameStart\x00"))
     gamestart_bytes = build_gamestart_doaction()
     tags.insert(gamestart_idx + 1, [12, bytearray(gamestart_bytes)])
     f30_show_idx = next(i for i in range(gamestart_idx + 2, len(tags)) if tags[i][0] == 1)
-    tags.insert(f30_show_idx, make_export_assets_tag([(752, "orig_box"), (887, "orig_char")]))
-    print(f"Injected GameStart animated helper DoAction ({len(gamestart_bytes)} bytes) & exported orig_box/orig_char")
+    for off, bt in enumerate(boy_helper_tags):
+        tags.insert(f30_show_idx + off, bt)
+    tags.insert(f30_show_idx + len(boy_helper_tags), make_export_assets_tag([(752, "orig_box"), (2887, "orig_char")]))
 
-    # 3) Cleanup DoActions on GameEnd (Frame 50) & Tutorial (Frame 60)
+    # 5) Cleanup DoActions on GameEnd (Frame 50) & Tutorial (Frame 60)
     bc = AS2Builder()
     for cname in ("mc_autoOrderHelper", "mc_freeTierLimiter", "mc_extraHelperPanel", "mc_freeBtTag", "mc_freeSwTag", "mc_orderHelperWrap"):
         bc.push_int(0); emit_root_get(bc, cname); bc.call_method("removeMovieClip", 0); bc.op(0x17)
@@ -1010,7 +1144,7 @@ def patch_swf():
     compressed = zlib.compress(bytes(out_body), 9)
     out_swf = b"CWS" + bytes([ver]) + struct.pack("<I", uncompressed_len) + compressed
     open(OUT_SWF, "wb").write(out_swf)
-    print(f"Wrote patched SWF (100% original vector characters): {OUT_SWF} ({len(out_swf):,} bytes)")
+    print(f"Wrote patched SWF (Original Base Character + Silent FUNSHOP + Active Free Helpers): {OUT_SWF} ({len(out_swf):,} bytes)")
 
 
 if __name__ == "__main__":
