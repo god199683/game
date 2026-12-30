@@ -1,7 +1,9 @@
 """
-Patch Hanbang Blues SWFs (normal, Easy, SE) so the in-game Item Shop (mc_shopwin -> ItemShop)
-can be opened directly from "나의 집" (mc_myroom) at any time via a matching traditional jar button
-("아이템 상점") placed next to "마을로 나가기".
+Patch Hanbang Blues SWFs (normal, Easy, SE):
+  1) Enable in-game Item Shop (mc_shopwin -> ItemShop) directly from "나의 집" (mc_myroom)
+     via a matching traditional amber jar button ("아이템 상점") next to "마을로 나가기".
+  2) Make ALL owned & newly purchased items PERMANENT (never lose rounds/uses, never expire
+     on use or at end-of-day save; all owned items stay at 999 uses/rounds permanently).
 
 Idempotent: strips any previous __HANBANG_ROOM_SHOP_PATCH__ DoAction tag before inserting fresh bytecode.
 """
@@ -27,6 +29,7 @@ OP_RETURN = 0x3E
 OP_NEWOBJ = 0x40
 OP_GETMEM = 0x4E
 OP_SETMEM = 0x4F
+OP_INC = 0x50
 OP_CALLMETH = 0x52
 OP_PUSH = 0x96
 OP_JUMP = 0x99
@@ -62,7 +65,6 @@ class Asm:
 
     def push_double(self, d: float):
         raw_d = struct.pack("<d", float(d))
-        # SWF double stores high 32 bits first, then low 32 bits
         b = b"\x06" + raw_d[4:8] + raw_d[0:4]
         self.buf.append(OP_PUSH)
         self.buf.extend(struct.pack("<H", len(b)))
@@ -99,24 +101,20 @@ class Asm:
         self.op(OP_SETMEM)
         return self
 
+    def set_dyn_member(self, obj_emitter, prop_emitter, val_emitter):
+        obj_emitter(self)
+        prop_emitter(self)
+        val_emitter(self)
+        self.op(OP_SETMEM)
+        return self
+
     def call_method(self, obj_emitter, method: str, args_emitters=(), pop=True):
-        # Push args in reverse order, then argc, then obj, then method name, then CallMethod
         for ae in reversed(args_emitters):
             ae(self)
         self.push_int(len(args_emitters))
         obj_emitter(self)
         self.push_str(method)
         self.op(OP_CALLMETH)
-        if pop:
-            self.op(OP_POP)
-        return self
-
-    def call_func(self, fn_name: str, args_emitters=(), pop=True):
-        for ae in reversed(args_emitters):
-            ae(self)
-        self.push_int(len(args_emitters))
-        self.push_str(fn_name)
-        self.op(OP_CALLFUNC)
         if pop:
             self.op(OP_POP)
         return self
@@ -143,11 +141,9 @@ class Asm:
         return self
 
     def if_block(self, cond_emitter, then_bytes: bytes, else_bytes: bytes = b""):
-        # Emit cond; Not; If -> skip_then; then_bytes; [Jump -> end; else_bytes]
         cond_emitter(self)
         self.op(OP_NOT)
         if else_bytes:
-            # skip_then jumps past then_bytes + 5-byte Jump
             skip_len = len(then_bytes) + 5
             self.buf.append(OP_IF)
             self.buf.extend(struct.pack("<Hh", 2, skip_len))
@@ -161,21 +157,207 @@ class Asm:
             self.buf.extend(then_bytes)
         return self
 
+    def while_loop(self, cond_emitter, body_bytes: bytes):
+        loop_start = len(self.buf)
+        cond_emitter(self)
+        self.op(OP_NOT)
+        # If cond is false, jump past body + 5-byte backward Jump
+        self.buf.append(OP_IF)
+        self.buf.extend(struct.pack("<Hh", 2, len(body_bytes) + 5))
+        self.buf.extend(body_bytes)
+        back_off = loop_start - (len(self.buf) + 5)
+        self.buf.append(OP_JUMP)
+        self.buf.extend(struct.pack("<Hh", 2, back_off))
+        return self
+
     def bytes(self) -> bytes:
         return bytes(self.buf)
 
 
-def build_draw_state_body() -> bytes:
+def build_keep_permanent_body() -> bytes:
     """
-    drawState(isOver): draws a warm amber/gold traditional Korean ceramic jar button
-    matching Hanbang Blues' "마을로 나가기" pot button.
+    _root.__keepHanbangItemsPermanent = function() {
+      var arr = _root.myHaveItemArray;
+      if (arr != undefined) {
+        var i = 0;
+        while (i < arr.length) {
+          var cat = _root.myHaveItemCatArray[i];
+          var iid = arr[i];
+          _root["gameItem0" + cat + "_" + iid] = 999;
+          _root.myHaveItemWasteCountArray[i] = 0;
+          i = i + 1;
+        }
+      }
+      var sArr = _root.itemSlotItemEAArray;
+      if (sArr != undefined) {
+        var j = 0;
+        while (j < sArr.length) {
+          if (_root.itemSlotWasteTypeArray[j] == 0) {
+            sArr[j] = 99;
+            var slotMc = _root.mc_outframe["mc_itemslot" + (j + 1)];
+            if (slotMc != undefined) {
+              slotMc.putNum = 99;
+            }
+          }
+          j = j + 1;
+        }
+      }
+    };
     """
     a = Asm()
 
-    # this.clear();
+    # Part 1: myHaveItemArray -> set gameItem0{cat}_{id} = 999, myHaveItemWasteCountArray[i] = 0
+    p1 = Asm()
+    p1.push_str("i").push_int(0).op(OP_DEFINELOCAL)
+
+    body1 = Asm()
+    # var cat = _root.myHaveItemCatArray[i];
+    body1.push_str("cat").get_path("_root", "myHaveItemCatArray").get_var("i").op(OP_GETMEM).op(OP_DEFINELOCAL)
+    # var iid = arr[i];
+    body1.push_str("iid").get_var("arr").get_var("i").op(OP_GETMEM).op(OP_DEFINELOCAL)
+    # _root["gameItem0" + cat + "_" + iid] = 999;
+    body1.set_dyn_member(
+        lambda x: x.get_var("_root"),
+        lambda x: x.push_str("gameItem0").get_var("cat").op(OP_ADD2).push_str("_").op(OP_ADD2).get_var("iid").op(OP_ADD2),
+        lambda x: x.push_int(999),
+    )
+    # _root.myHaveItemWasteCountArray[i] = 0;
+    body1.set_dyn_member(
+        lambda x: x.get_path("_root", "myHaveItemWasteCountArray"),
+        lambda x: x.get_var("i"),
+        lambda x: x.push_int(0),
+    )
+    # i = i + 1;
+    body1.push_str("i").get_var("i").op(OP_INC).op(OP_SETVAR)
+
+    p1.while_loop(
+        lambda x: x.get_var("i").get_path("arr", "length").op(OP_LESS2),
+        body1.bytes(),
+    )
+
+    a.push_str("arr").get_path("_root", "myHaveItemArray").op(OP_DEFINELOCAL)
+    a.if_block(lambda x: x.get_var("arr").push_undef().op(OP_EQUALS2).op(OP_NOT), p1.bytes())
+
+    # Part 2: itemSlotItemEAArray -> keep wasteType == 0 active slot items at 99 so they never deplete
+    p2 = Asm()
+    p2.push_str("j").push_int(0).op(OP_DEFINELOCAL)
+
+    slot_set = Asm()
+    slot_set.set_dyn_member(lambda x: x.get_var("sArr"), lambda x: x.get_var("j"), lambda x: x.push_int(99))
+    slot_set.push_str("slotMc")
+    slot_set.get_path("_root", "mc_outframe")
+    slot_set.push_str("mc_itemslot").get_var("j").push_int(1).op(OP_ADD2).op(OP_ADD2).op(OP_GETMEM)
+    slot_set.op(OP_DEFINELOCAL)
+    put_body = Asm()
+    put_body.set_member(lambda x: x.get_var("slotMc"), "putNum", lambda x: x.push_int(99))
+    slot_set.if_block(lambda x: x.get_var("slotMc").push_undef().op(OP_EQUALS2).op(OP_NOT), put_body.bytes())
+
+    body2 = Asm()
+    body2.if_block(
+        lambda x: x.get_path("_root", "itemSlotWasteTypeArray").get_var("j").op(OP_GETMEM).push_int(0).op(OP_EQUALS2),
+        slot_set.bytes(),
+    )
+    body2.push_str("j").get_var("j").op(OP_INC).op(OP_SETVAR)
+
+    p2.while_loop(
+        lambda x: x.get_var("j").get_path("sArr", "length").op(OP_LESS2),
+        body2.bytes(),
+    )
+
+    a.push_str("sArr").get_path("_root", "itemSlotItemEAArray").op(OP_DEFINELOCAL)
+    a.if_block(lambda x: x.get_var("sArr").push_undef().op(OP_EQUALS2).op(OP_NOT), p2.bytes())
+
+    return a.bytes()
+
+
+def build_keep_item_setting_wrapper_body() -> bytes:
+    a = Asm()
+    a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+    a.call_method(lambda x: x.get_var("_root"), "__origKeepItemSetting")
+    return a.bytes()
+
+
+def build_waste_item_use_wrapper_body() -> bytes:
+    """
+    _root.wasteItemUseSet = function(_catNum, _itemID, _slotItemSeq) {
+      // Ensure slot has >= 99 before use so original decrement never removes it from the slot
+      if (_root.itemSlotItemEAArray[_slotItemSeq] != undefined) {
+        _root.itemSlotItemEAArray[_slotItemSeq] = 99;
+      }
+      _root.__origWasteItemUseSet(_catNum, _itemID, _slotItemSeq);
+      // Restore slot & inventory permanently right after use
+      _root.__keepHanbangItemsPermanent();
+    };
+    """
+    a = Asm()
+    pre = Asm()
+    pre.set_dyn_member(
+        lambda x: x.get_path("_root", "itemSlotItemEAArray"),
+        lambda x: x.get_var("_slotItemSeq"),
+        lambda x: x.push_int(99),
+    )
+    a.if_block(
+        lambda x: x.get_path("_root", "itemSlotItemEAArray").get_var("_slotItemSeq").op(OP_GETMEM).push_undef().op(OP_EQUALS2).op(OP_NOT),
+        pre.bytes(),
+    )
+    a.call_method(
+        lambda x: x.get_var("_root"),
+        "__origWasteItemUseSet",
+        [
+            lambda x: x.get_var("_catNum"),
+            lambda x: x.get_var("_itemID"),
+            lambda x: x.get_var("_slotItemSeq"),
+        ],
+    )
+    a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+    return a.bytes()
+
+
+def build_item_used_check_wrapper_body() -> bytes:
+    """
+    _root.itemUsedCheck = function() {
+      _root.__keepHanbangItemsPermanent();
+      _root.__origItemUsedCheck();
+      _root.__keepHanbangItemsPermanent();
+      // Ensure saved itemcnt{i} = 999 and item_waste_count{i} = 0
+      var k = 0;
+      while (k < _root.itemTotalCount) {
+        _root["itemcnt" + k] = 999;
+        _root["item_waste_count" + k] = 0;
+        k = k + 1;
+      }
+    };
+    """
+    a = Asm()
+    a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+    a.call_method(lambda x: x.get_var("_root"), "__origItemUsedCheck")
+    a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+
+    a.push_str("k").push_int(0).op(OP_DEFINELOCAL)
+    lbody = Asm()
+    lbody.set_dyn_member(
+        lambda x: x.get_var("_root"),
+        lambda x: x.push_str("itemcnt").get_var("k").op(OP_ADD2),
+        lambda x: x.push_int(999),
+    )
+    lbody.set_dyn_member(
+        lambda x: x.get_var("_root"),
+        lambda x: x.push_str("item_waste_count").get_var("k").op(OP_ADD2),
+        lambda x: x.push_int(0),
+    )
+    lbody.push_str("k").get_var("k").op(OP_INC).op(OP_SETVAR)
+
+    a.while_loop(
+        lambda x: x.get_var("k").get_path("_root", "itemTotalCount").op(OP_LESS2),
+        lbody.bytes(),
+    )
+    return a.bytes()
+
+
+def build_draw_state_body() -> bytes:
+    a = Asm()
     a.call_method(lambda x: x.get_var("this"), "clear")
 
-    # Local color vars based on isOver
     t_over = Asm()
     t_over.push_str("fillCol").push_int(0xFFE484).op(OP_DEFINELOCAL)
     t_over.push_str("rimCol").push_int(0xFFF6C2).op(OP_DEFINELOCAL)
@@ -190,14 +372,14 @@ def build_draw_state_body() -> bytes:
 
     me = lambda x: x.get_var("this")
 
-    # 1. Soft floor shadow ellipse
+    # Floor shadow
     a.call_method(me, "beginFill", [lambda x: x.push_int(0x000000), lambda x: x.push_int(24)])
     a.call_method(me, "moveTo", [lambda x: x.push_int(-42), lambda x: x.push_int(33)])
     a.call_method(me, "curveTo", [lambda x: x.push_int(0), lambda x: x.push_int(46), lambda x: x.push_int(42), lambda x: x.push_int(33)])
     a.call_method(me, "curveTo", [lambda x: x.push_int(0), lambda x: x.push_int(22), lambda x: x.push_int(-42), lambda x: x.push_int(33)])
     a.call_method(me, "endFill")
 
-    # 2. Jar body silhouette
+    # Jar body
     a.call_method(me, "lineStyle", [lambda x: x.push_double(2.5), lambda x: x.push_int(0x3B2310), lambda x: x.push_int(100)])
     a.call_method(me, "beginFill", [lambda x: x.get_var("fillCol"), lambda x: x.push_int(100)])
     a.call_method(me, "moveTo", [lambda x: x.push_int(-25), lambda x: x.push_int(-29)])
@@ -208,7 +390,7 @@ def build_draw_state_body() -> bytes:
     a.call_method(me, "curveTo", [lambda x: x.push_int(-45), lambda x: x.push_int(-20), lambda x: x.push_int(-25), lambda x: x.push_int(-29)])
     a.call_method(me, "endFill")
 
-    # 3. Top opening rim (matching the grey pot rim of 마을로 나가기)
+    # Top rim
     a.call_method(me, "lineStyle", [lambda x: x.push_double(2.0), lambda x: x.push_int(0x3B2310), lambda x: x.push_int(100)])
     a.call_method(me, "beginFill", [lambda x: x.get_var("darkCol"), lambda x: x.push_int(100)])
     a.call_method(me, "moveTo", [lambda x: x.push_int(-23), lambda x: x.push_int(-25)])
@@ -216,7 +398,7 @@ def build_draw_state_body() -> bytes:
     a.call_method(me, "curveTo", [lambda x: x.push_int(0), lambda x: x.push_int(-17), lambda x: x.push_int(-23), lambda x: x.push_int(-25)])
     a.call_method(me, "endFill")
 
-    # 4. Warm ceramic shoulder highlight
+    # Highlight
     a.call_method(me, "lineStyle", [lambda x: x.push_int(0), lambda x: x.push_int(0), lambda x: x.push_int(0)])
     a.call_method(me, "beginFill", [lambda x: x.get_var("rimCol"), lambda x: x.push_int(60)])
     a.call_method(me, "moveTo", [lambda x: x.push_int(-34), lambda x: x.push_int(-8)])
@@ -229,31 +411,14 @@ def build_draw_state_body() -> bytes:
 
 
 def build_popup_end_wrapper_body() -> bytes:
-    """
-    _root.popupEnd = function(_type) { ... }
-    When returning from an ItemShop opened inside MyRoom, closes mc_shopwin cleanly,
-    restores gameState, BGM, mc_myroom visibility, item count, and open scroll UI
-    without waking village NPCs or forcing gameState = "Playing".
-    """
     a = Asm()
 
     in_room = Asm()
-    # _root.__inRoomShop = false;
     in_room.set_member(lambda x: x.get_var("_root"), "__inRoomShop", lambda x: x.push_bool(False))
-    # Mouse.show();
     in_room.call_method(lambda x: x.get_var("Mouse"), "show")
-    # _root.mc_shopwin.gotoAndStop(1);
     in_room.call_method(lambda x: x.get_path("_root", "mc_shopwin"), "gotoAndStop", [lambda x: x.push_int(1)])
-    # _root.gameState = _root.__savedGameState;
     in_room.set_member(lambda x: x.get_var("_root"), "gameState", lambda x: x.get_path("_root", "__savedGameState"))
 
-    # if (_root.bgmSwitch == true) {
-    #   _root.mc_bgm.gotoAndPlay("bgmStop");
-    #   if (_root.__savedGameState != "First") {
-    #     _root.bgmVolControl.setVolume(50);
-    #     _root.mc_bgm.gotoAndPlay("bgmStart");
-    #   }
-    # }
     bgm_resume = Asm()
     bgm_resume.call_method(lambda x: x.get_path("_root", "bgmVolControl"), "setVolume", [lambda x: x.push_int(50)])
     bgm_resume.call_method(lambda x: x.get_path("_root", "mc_bgm"), "gotoAndPlay", [lambda x: x.push_str("bgmStart")])
@@ -269,7 +434,9 @@ def build_popup_end_wrapper_body() -> bytes:
         bgm_body.bytes(),
     )
 
-    # if (_root.myHaveItemArray != undefined) { _root.itemTotalCount = _root.myHaveItemArray.length; }
+    # Keep all owned/bought items permanent on return from shop
+    in_room.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+
     sync_cnt = Asm()
     sync_cnt.set_member(
         lambda x: x.get_var("_root"),
@@ -281,12 +448,8 @@ def build_popup_end_wrapper_body() -> bytes:
         sync_cnt.bytes(),
     )
 
-    # _root.mc_myroom._visible = true;
     in_room.set_member(lambda x: x.get_path("_root", "mc_myroom"), "_visible", lambda x: x.push_bool(True))
 
-    # if (_root.mc_myroom.mc_myinfoScroll.i_totalMoney != undefined) {
-    #   _root.mc_myroom.mc_myinfoScroll.i_totalMoney.text = _root.moneyCommaView(_root.totalMoney);
-    # }
     sync_money = Asm()
     sync_money.set_member(
         lambda x: x.get_path("_root", "mc_myroom", "mc_myinfoScroll", "i_totalMoney"),
@@ -303,18 +466,19 @@ def build_popup_end_wrapper_body() -> bytes:
         sync_money.bytes(),
     )
 
-    # if (_root.mc_myroom.mc_myitemScroll._currentframe > 9) { _root.myItemView(1); }
     sync_items = Asm()
-    sync_items.call_method(lambda x: x.get_var("_root"), "myItemView", [lambda x: x.push_int(1)])
+    sync_items.call_method(
+        lambda x: x.get_var("_root"),
+        "myItemView",
+        [lambda x: x.get_path("_root", "mc_myroom", "mc_myitemScroll"), lambda x: x.push_int(1)],
+    )
     in_room.if_block(
         lambda x: x.get_path("_root", "mc_myroom", "mc_myitemScroll", "_currentframe").push_int(9).op(OP_GREATER),
         sync_items.bytes(),
     )
 
-    # return;
     in_room.push_undef().op(OP_RETURN)
 
-    # Outer if: _root.__inRoomShop == true && _type == "ItemShop"
     check_type = Asm()
     check_type.if_block(
         lambda x: x.get_var("_type").push_str("ItemShop").op(OP_EQUALS2),
@@ -325,15 +489,11 @@ def build_popup_end_wrapper_body() -> bytes:
         check_type.bytes(),
     )
 
-    # Fallback: _root.__origPopupEnd(_type);
     a.call_method(lambda x: x.get_var("_root"), "__origPopupEnd", [lambda x: x.get_var("_type")])
     return a.bytes()
 
 
 def build_open_shop_body() -> bytes:
-    """
-    _root.openShopFromMyRoom = function() { ... }
-    """
     a = Asm()
 
     def guard_return(cond_fn):
@@ -341,20 +501,15 @@ def build_open_shop_body() -> bytes:
         ret.push_undef().op(OP_RETURN)
         a.if_block(cond_fn, ret.bytes())
 
-    # Guards
     guard_return(lambda x: x.get_path("_root", "__inRoomShop").push_bool(True).op(OP_EQUALS2))
     guard_return(lambda x: x.get_path("_root", "mc_myroom", "_currentframe").push_int(10).op(OP_LESS2))
     guard_return(lambda x: x.get_path("_root", "mc_myroom", "_visible").push_bool(False).op(OP_EQUALS2))
     guard_return(lambda x: x.get_path("_root", "itemSlotConnection").push_bool(True).op(OP_EQUALS2))
 
-    # _root.__inRoomShop = true;
     a.set_member(lambda x: x.get_var("_root"), "__inRoomShop", lambda x: x.push_bool(True))
-    # _root.__savedGameState = _root.gameState;
     a.set_member(lambda x: x.get_var("_root"), "__savedGameState", lambda x: x.get_path("_root", "gameState"))
-    # _root.mc_myroom._visible = false;
     a.set_member(lambda x: x.get_path("_root", "mc_myroom"), "_visible", lambda x: x.push_bool(False))
 
-    # Configure mc_shopwin
     sw = lambda x: x.get_path("_root", "mc_shopwin")
     a.set_member(sw, "currentState", lambda x: x.push_str("ItemShop"))
     a.set_member(sw, "_x", lambda x: x.push_int(390))
@@ -364,10 +519,8 @@ def build_open_shop_body() -> bytes:
     a.set_member(sw, "startX", lambda x: x.push_int(390))
     a.set_member(sw, "startY", lambda x: x.push_int(360))
 
-    # _root.gameState = "Pause";
     a.set_member(lambda x: x.get_var("_root"), "gameState", lambda x: x.push_str("Pause"))
 
-    # if (_root.bgmSwitch == true) { stop -> vol 100 -> bgmItemShop }
     bgm_shop = Asm()
     bgm_shop.call_method(lambda x: x.get_path("_root", "mc_bgm"), "gotoAndPlay", [lambda x: x.push_str("bgmStop")])
     bgm_shop.call_method(lambda x: x.get_path("_root", "bgmVolControl"), "setVolume", [lambda x: x.push_int(100)])
@@ -377,43 +530,49 @@ def build_open_shop_body() -> bytes:
         bgm_shop.bytes(),
     )
 
-    # _root.mc_shopwin.gotoAndStop("ItemShop");
     a.call_method(sw, "gotoAndStop", [lambda x: x.push_str("ItemShop")])
     return a.bytes()
+
+
+def emit_wrap_func(a: Asm, fn_name: str, orig_name: str, flag_name: str, params, body_bytes: bytes):
+    wrap_body = Asm()
+    wrap_body.set_member(lambda x: x.get_var("_root"), orig_name, lambda x: x.get_path("_root", fn_name))
+    wrap_body.get_var("_root").push_str(fn_name).def_func("", params, body_bytes).op(OP_SETMEM)
+    wrap_body.set_member(lambda x: x.get_path("_root", fn_name), flag_name, lambda x: x.push_bool(True))
+
+    a.if_block(
+        lambda x: x.get_path("_root", fn_name, flag_name).push_bool(True).op(OP_EQUALS2).op(OP_NOT),
+        wrap_body.bytes(),
+    )
 
 
 def build_patch_doaction() -> bytes:
     a = Asm()
 
-    # Marker variable so patcher can recognize & strip/re-apply idempotently
     a.set_member(lambda x: x.get_var("_root"), MARKER, lambda x: x.push_bool(True))
     a.set_member(lambda x: x.get_var("_root"), "__inRoomShop", lambda x: x.push_bool(False))
 
-    # Re-wrap popupEnd safely even if Frame 30 runs multiple times
-    wrap_body = Asm()
-    wrap_body.set_member(
-        lambda x: x.get_var("_root"),
-        "__origPopupEnd",
-        lambda x: x.get_path("_root", "popupEnd"),
+    # 1) Permanent items helper + wrappers
+    a.get_var("_root").push_str("__keepHanbangItemsPermanent").def_func("", [], build_keep_permanent_body()).op(OP_SETMEM)
+    emit_wrap_func(a, "keepItemSetting", "__origKeepItemSetting", "__isPermWrap", [], build_keep_item_setting_wrapper_body())
+    emit_wrap_func(
+        a,
+        "wasteItemUseSet",
+        "__origWasteItemUseSet",
+        "__isPermWrap",
+        ["_catNum", "_itemID", "_slotItemSeq"],
+        build_waste_item_use_wrapper_body(),
     )
-    wrap_body.get_var("_root").push_str("popupEnd").def_func("", ["_type"], build_popup_end_wrapper_body()).op(OP_SETMEM)
-    wrap_body.set_member(
-        lambda x: x.get_path("_root", "popupEnd"),
-        "__isRoomShopWrapper",
-        lambda x: x.push_bool(True),
-    )
+    emit_wrap_func(a, "itemUsedCheck", "__origItemUsedCheck", "__isPermWrap", [], build_item_used_check_wrapper_body())
+    # Immediately upgrade any already-owned items to permanent (999)
+    a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
 
-    a.if_block(
-        lambda x: x.get_path("_root", "popupEnd", "__isRoomShopWrapper").push_bool(True).op(OP_EQUALS2).op(OP_NOT),
-        wrap_body.bytes(),
-    )
-
-    # Define _root.openShopFromMyRoom
+    # 2) In-house Item Shop popupEnd wrapper + openShopFromMyRoom
+    emit_wrap_func(a, "popupEnd", "__origPopupEnd", "__isRoomShopWrapper", ["_type"], build_popup_end_wrapper_body())
     a.get_var("_root").push_str("openShopFromMyRoom").def_func("", [], build_open_shop_body()).op(OP_SETMEM)
 
-    # Create mc_roomShopBtn inside _root.mc_myroom at depth 562 (right next to mc_gooutbtn @ 560, below scrolls @ 569+)
+    # 3) "아이템 상점" button inside mc_myroom at depth 562
     create_btn = Asm()
-    # var btn = _root.mc_myroom.createEmptyMovieClip("mc_roomShopBtn", 562);
     create_btn.push_str("btn")
     create_btn.call_method(
         lambda x: x.get_path("_root", "mc_myroom"),
@@ -429,11 +588,9 @@ def build_patch_doaction() -> bytes:
     create_btn.set_member(btn, "useHandCursor", lambda x: x.push_bool(True))
     create_btn.set_member(btn, "_visible", lambda x: x.push_bool(False))
 
-    # btn.drawState = function(isOver) { ... };
     create_btn.get_var("btn").push_str("drawState").def_func("", ["isOver"], build_draw_state_body()).op(OP_SETMEM)
     create_btn.call_method(btn, "drawState", [lambda x: x.push_bool(False)])
 
-    # btn.createTextField("lbl", 10, -42, -16, 84, 44);
     create_btn.call_method(
         btn,
         "createTextField",
@@ -452,7 +609,6 @@ def build_patch_doaction() -> bytes:
     create_btn.set_member(lbl, "wordWrap", lambda x: x.push_bool(True))
     create_btn.set_member(lbl, "text", lambda x: x.push_str("아이템\n상점"))
 
-    # var fmt = new TextFormat();
     create_btn.push_str("fmt").new_obj("TextFormat").op(OP_DEFINELOCAL)
     fmt = lambda x: x.get_var("fmt")
     create_btn.set_member(fmt, "font", lambda x: x.push_str("굴림"))
@@ -462,14 +618,12 @@ def build_patch_doaction() -> bytes:
     create_btn.set_member(fmt, "align", lambda x: x.push_str("center"))
     create_btn.call_method(lbl, "setTextFormat", [fmt])
 
-    # onRollOver
     fn_over = Asm()
     fn_over.call_method(lambda x: x.get_var("this"), "drawState", [lambda x: x.push_bool(True)])
     fn_over.set_member(lambda x: x.get_var("this"), "_xscale", lambda x: x.push_int(105))
     fn_over.set_member(lambda x: x.get_var("this"), "_yscale", lambda x: x.push_int(105))
     create_btn.get_var("btn").push_str("onRollOver").def_func("", [], fn_over.bytes()).op(OP_SETMEM)
 
-    # onRollOut
     fn_out = Asm()
     fn_out.call_method(lambda x: x.get_var("this"), "drawState", [lambda x: x.push_bool(False)])
     fn_out.set_member(lambda x: x.get_var("this"), "_xscale", lambda x: x.push_int(100))
@@ -477,7 +631,6 @@ def build_patch_doaction() -> bytes:
     create_btn.get_var("btn").push_str("onRollOut").def_func("", [], fn_out.bytes()).op(OP_SETMEM)
     create_btn.set_member(btn, "onReleaseOutside", lambda x: x.get_path("btn", "onRollOut"))
 
-    # onRelease
     fn_rel = Asm()
     fn_rel.call_method(lambda x: x.get_var("this"), "drawState", [lambda x: x.push_bool(False)])
     fn_rel.set_member(lambda x: x.get_var("this"), "_xscale", lambda x: x.push_int(100))
@@ -485,7 +638,6 @@ def build_patch_doaction() -> bytes:
     fn_rel.call_method(lambda x: x.get_var("_root"), "openShopFromMyRoom")
     create_btn.get_var("btn").push_str("onRelease").def_func("", [], fn_rel.bytes()).op(OP_SETMEM)
 
-    # onEnterFrame: show ONLY while mc_myroom is on MyRoom / MyRoom_In (_currentframe >= 10)
     fn_ef = Asm()
     fn_ef.set_member(
         lambda x: x.get_var("this"),
@@ -494,7 +646,6 @@ def build_patch_doaction() -> bytes:
     )
     create_btn.get_var("btn").push_str("onEnterFrame").def_func("", [], fn_ef.bytes()).op(OP_SETMEM)
 
-    # Only create if missing
     a.if_block(
         lambda x: x.get_path("_root", "mc_myroom", "mc_roomShopBtn").push_undef().op(OP_EQUALS2),
         create_btn.bytes(),
@@ -521,7 +672,6 @@ def patch_swf(swf_path: Path, patch_payload: bytes):
     rect_bytes = (5 + nbits * 4 + 7) // 8
     header_prefix = body[: rect_bytes + 4]
 
-    # Parse tags
     pos = rect_bytes + 4
     tags = []
     while pos < len(body):
@@ -534,14 +684,12 @@ def patch_swf(swf_path: Path, patch_payload: bytes):
             pos += 4
         payload = body[pos : pos + tlen]
         pos += tlen
-        # Strip any previously injected copy of our patch tag
         if tid == 12 and MARKER.encode("utf-8") in payload:
             continue
         tags.append((tid, payload))
         if tid == 0:
             break
 
-    # Insert our DoAction tag right before Frame 30's ShowFrame (tid == 1)
     out_tags = []
     frame = 1
     inserted = False

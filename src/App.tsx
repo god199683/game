@@ -19,7 +19,14 @@ import {
   getOrCreateSyncCode,
   restoreSharedObjectsFromCloud,
 } from './lib/supabase';
-import { DEFAULT_NICKNAME, readPlayerNickname, savePlayerNickname } from './lib/sol';
+import {
+  DEFAULT_BANJEOM_NAME,
+  DEFAULT_NICKNAME,
+  readBanjeomName,
+  readPlayerNickname,
+  saveBanjeomName,
+  savePlayerNickname,
+} from './lib/sol';
 import { SpecialShop } from './components/SpecialShop';
 import {
   BANJEOM_EDITIONS,
@@ -79,6 +86,12 @@ export const App: React.FC = () => {
   const [nickname, setNickname] = useState(() => readPlayerNickname());
   const [nickDraft, setNickDraft] = useState(() => readPlayerNickname());
   const [nickMsg, setNickMsg] = useState<string | null>(null);
+
+  const [showBanjeomNamePanel, setShowBanjeomNamePanel] = useState(false);
+  const [banjeomName, setBanjeomName] = useState(() => readBanjeomName());
+  const [banjeomNameDraft, setBanjeomNameDraft] = useState(() => readBanjeomName());
+  const [banjeomNameMsg, setBanjeomNameMsg] = useState<string | null>(null);
+
   const [gameSpeed, setGameSpeed] = useState<1 | 2>(1);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,21 +132,23 @@ export const App: React.FC = () => {
         passNickname: false,
       };
     }
-    if (activeView === 'banjeom') {
-      const ed = BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
+      if (activeView === 'banjeom') {
+        const ed = BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
+        return {
+          title: `반점의 제왕 (${ed.label})`,
+          url: ed.url,
+          width: 975,
+          height: 675,
+          fps: 20,
+          passNickname: false,
+          passBanjeomName: true,
+        };
+      }
       return {
-        title: `반점의 제왕 (${ed.label})`,
-        url: ed.url,
-        width: 975,
-        height: 675,
-        fps: 20,
-        passNickname: false,
+        ...FUNCORN_SWF,
+        passNickname: true,
+        passBanjeomName: false,
       };
-    }
-    return {
-      ...FUNCORN_SWF,
-      passNickname: true,
-    };
   }, [activeView, hanbangEdition, banjeomEdition]);
 
   useEffect(() => {
@@ -174,6 +189,10 @@ export const App: React.FC = () => {
       if (currentSwf.passNickname) {
         loadOptions.parameters = {
           custom_nick: readPlayerNickname(),
+        };
+      } else if ('passBanjeomName' in currentSwf && currentSwf.passBanjeomName) {
+        loadOptions.parameters = {
+          custom_restaurant_name: readBanjeomName(),
         };
       }
 
@@ -233,6 +252,16 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSaveBanjeomName = (nextRaw?: string) => {
+    const saved = saveBanjeomName(nextRaw ?? banjeomNameDraft);
+    setBanjeomName(saved);
+    setBanjeomNameDraft(saved);
+    setBanjeomNameMsg(`반점 이름을 '${saved}'(으)로 적용했습니다! (내 반점 간판·저장 데이터에 자동 반영)`);
+    if (activeView === 'banjeom') {
+      setReloadNonce((n) => n + 1);
+    }
+  };
+
   const handleCloudRestore = async () => {
     if (!restoreInput.trim()) return;
     setBusy(true);
@@ -245,6 +274,9 @@ export const App: React.FC = () => {
         setHanbangCode(clean);
       } else if (effectiveSaveScope === 'banjeom') {
         setBanjeomCode(clean);
+        const restoredBanjeom = readBanjeomName();
+        setBanjeomName(restoredBanjeom);
+        setBanjeomNameDraft(restoredBanjeom);
       } else {
         setFuncornCode(clean);
         const restoredNick = readPlayerNickname();
@@ -275,6 +307,10 @@ export const App: React.FC = () => {
       localStorage.removeItem('funcorn_player_nickname');
       setNickname(DEFAULT_NICKNAME);
       setNickDraft(DEFAULT_NICKNAME);
+    } else if (targetScope === 'banjeom') {
+      localStorage.removeItem('banjeom_custom_name');
+      setBanjeomName(DEFAULT_BANJEOM_NAME);
+      setBanjeomNameDraft(DEFAULT_BANJEOM_NAME);
     }
     setStatusMsg(`${gameLabel} 저장 데이터를 삭제했습니다.`);
     setReloadNonce((n) => n + 1);
@@ -285,12 +321,14 @@ export const App: React.FC = () => {
   const handleGoHome = () => {
     setActiveView('home');
     setShowNickPanel(false);
+    setShowBanjeomNamePanel(false);
     setStatusMsg(null);
   };
 
   const handleLaunchFuncorn = () => {
     setActiveView('funcorn');
     setCloudScope('funcorn');
+    setShowBanjeomNamePanel(false);
     setShowCloudPanel(false);
     setStatusMsg(null);
   };
@@ -298,6 +336,7 @@ export const App: React.FC = () => {
   const handleOpenFuncornShop = () => {
     setActiveView('funcorn_shop');
     setCloudScope('funcorn');
+    setShowBanjeomNamePanel(false);
     setShowCloudPanel(false);
     setStatusMsg(null);
   };
@@ -307,12 +346,16 @@ export const App: React.FC = () => {
     setActiveView('hanbang');
     setCloudScope('hanbang');
     setShowNickPanel(false);
+    setShowBanjeomNamePanel(false);
     setShowCloudPanel(false);
     setStatusMsg(null);
   };
 
   const handleLaunchBanjeom = (ed?: BanjeomEdition) => {
     if (ed) setBanjeomEdition(ed);
+    const currentName = readBanjeomName();
+    setBanjeomName(currentName);
+    setBanjeomNameDraft(currentName);
     setActiveView('banjeom');
     setCloudScope('banjeom');
     setShowNickPanel(false);
@@ -419,6 +462,7 @@ export const App: React.FC = () => {
                 className={`btn-fun ${showNickPanel ? 'btn-pink' : 'btn-white'}`}
                 onClick={() => {
                   setShowNickPanel((v) => !v);
+                  setShowBanjeomNamePanel(false);
                   setShowCloudPanel(false);
                   setNickMsg(null);
                   setNickDraft(nickname);
@@ -429,12 +473,33 @@ export const App: React.FC = () => {
               </button>
             )}
 
+            {/* Banjeom-only Restaurant Name button (native Korean IME input) */}
+            {isBanjeomView && (
+              <button
+                type="button"
+                className={`btn-fun ${showBanjeomNamePanel ? 'btn-pink' : 'btn-white'}`}
+                onClick={() => {
+                  const cur = readBanjeomName();
+                  setBanjeomName(cur);
+                  setBanjeomNameDraft(cur);
+                  setShowBanjeomNamePanel((v) => !v);
+                  setShowNickPanel(false);
+                  setShowCloudPanel(false);
+                  setBanjeomNameMsg(null);
+                }}
+                title="반점의 제왕 반점 이름 변경 (한글/영문 입력 지원)"
+              >
+                <UserPen size={15} /> 반점 이름: {banjeomName}
+              </button>
+            )}
+
             <button
               type="button"
               className="btn-fun btn-sky"
               onClick={() => {
                 setShowCloudPanel((v) => !v);
                 setShowNickPanel(false);
+                setShowBanjeomNamePanel(false);
                 setStatusMsg(null);
                 setRestoreInput('');
               }}
@@ -516,6 +581,54 @@ export const App: React.FC = () => {
             {nickMsg && (
               <div style={{ marginTop: 6, fontSize: 12, fontWeight: 800, color: '#15803d' }}>
                 ✅ {nickMsg}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Banjeom-only Restaurant Name Change Bar */}
+        {showBanjeomNamePanel && isBanjeomView && (
+          <div className="cloud-panel">
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800 }}>
+                🍜 반점의 제왕 반점 이름 변경 · 한글/영문/숫자 최대 12자 (적용 시 내 반점 간판에 바로 반영됩니다)
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveBanjeomName();
+                }}
+                style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <input
+                  value={banjeomNameDraft}
+                  onChange={(e) => setBanjeomNameDraft(e.target.value)}
+                  maxLength={12}
+                  placeholder="반점 이름 입력 (최대 12자)"
+                  className="code-input"
+                  style={{ width: 180, textTransform: 'none' }}
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  className="btn-fun btn-green"
+                  style={{ padding: '5px 12px', fontSize: 12.5 }}
+                >
+                  <Check size={14} /> 적용
+                </button>
+                <button
+                  type="button"
+                  className="btn-fun btn-white"
+                  style={{ padding: '5px 10px', fontSize: 12.5 }}
+                  onClick={() => handleSaveBanjeomName(DEFAULT_BANJEOM_NAME)}
+                >
+                  기본값({DEFAULT_BANJEOM_NAME})
+                </button>
+              </form>
+            </div>
+            {banjeomNameMsg && (
+              <div style={{ marginTop: 6, fontSize: 12, fontWeight: 800, color: '#15803d' }}>
+                ✅ {banjeomNameMsg}
               </div>
             )}
           </div>
@@ -686,9 +799,9 @@ export const App: React.FC = () => {
           </span>
           <span>
             {activeView === 'hanbang' ? (
-              <>💡 한방부르스 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
+              <>💡 나의 집에서 바로 <b>아이템 상점</b>을 이용할 수 있으며, 보유·구매 아이템은 <b>영구 적용</b>됩니다.</>
             ) : activeView === 'banjeom' ? (
-              <>💡 반점의 제왕 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
+              <>💡 상단 <b>반점 이름</b> 버튼으로 한글 반점 이름을 편하게 변경할 수 있습니다.</>
             ) : activeView === 'home' ? (
               <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕의 세이브는 게임별로 완전히 분리 관리됩니다.</>
             ) : (

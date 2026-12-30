@@ -2,9 +2,12 @@
 // Reads and writes the exact "<hostname>//FunittoFlash_Funcorn" entry used by Ruffle.
 
 export const SHARED_OBJECT_NAME = 'FunittoFlash_Funcorn';
+export const BANJEOM_SHARED_OBJECT_NAME = 'FunittoFlash_Food';
 export const DEFAULT_NICKNAME = 'Funitto';
+export const DEFAULT_BANJEOM_NAME = '절대 반점';
 export const PERMANENT_USES_VALUE = 9999;
 const NICKNAME_STORAGE_KEY = 'funcorn_player_nickname';
+const BANJEOM_NAME_STORAGE_KEY = 'banjeom_custom_name';
 
 export interface SpecialShopItem {
   index: number;
@@ -540,6 +543,82 @@ export function savePlayerNickname(raw: string): string {
     const nextData: Record<string, SolValue> = rec ? { ...rec.data } : { valid: false };
     nextData.user_id = clean;
     writeFuncornSol(nextData, rec?.storageKey);
+  } catch {
+    // ignore
+  }
+  return clean;
+}
+
+function getCanonicalBanjeomSolKey(): string {
+  const host = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost';
+  return `${host}//${BANJEOM_SHARED_OBJECT_NAME}`;
+}
+
+function findExistingBanjeomSolKey(): string | null {
+  try {
+    const canonical = getCanonicalBanjeomSolKey();
+    if (localStorage.getItem(canonical)) return canonical;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k === BANJEOM_SHARED_OBJECT_NAME || k.endsWith(`/${BANJEOM_SHARED_OBJECT_NAME}`))) {
+        return k;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function readBanjeomSol(): FuncornSolRecord | null {
+  try {
+    const key = findExistingBanjeomSolKey();
+    if (!key) return null;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const decoded = decodeSolBytes(base64ToBytes(raw));
+    return {
+      storageKey: key,
+      name: decoded.name || BANJEOM_SHARED_OBJECT_NAME,
+      data: decoded.data,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readBanjeomName(): string {
+  try {
+    const rec = readBanjeomSol();
+    const solName = rec?.data?.restaurantname;
+    if (typeof solName === 'string' && solName.trim().length > 0) {
+      return solName.trim().slice(0, 12);
+    }
+    const stored = localStorage.getItem(BANJEOM_NAME_STORAGE_KEY);
+    if (stored && stored.trim().length > 0) {
+      return stored.trim().slice(0, 12);
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_BANJEOM_NAME;
+}
+
+export function saveBanjeomName(raw: string): string {
+  const clean = raw.trim().slice(0, 12) || DEFAULT_BANJEOM_NAME;
+  try {
+    localStorage.setItem(BANJEOM_NAME_STORAGE_KEY, clean);
+    const rec = readBanjeomSol();
+    if (rec) {
+      const nextData: Record<string, SolValue> = { ...rec.data, restaurantname: clean };
+      const bytes = encodeSolBytes(rec.name || BANJEOM_SHARED_OBJECT_NAME, nextData);
+      const b64 = bytesToBase64(bytes);
+      localStorage.setItem(rec.storageKey, b64);
+      const canonical = getCanonicalBanjeomSolKey();
+      if (canonical !== rec.storageKey) {
+        localStorage.setItem(canonical, b64);
+      }
+    }
   } catch {
     // ignore
   }
