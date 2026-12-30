@@ -705,6 +705,7 @@ def build_order_helper_enterframe():
     b.get_var("w"); b.push_str("_x"); b.get_var("_tx"); b.set_member()
     b.push_str("_arrived"); b.push_int(1); b.op(0x1D)
     b.get_var("_dir"); b.push_str("F"); b.op(0x49); b.jump_if("move_done")
+    b.get_var("_dir"); b.push_str("T"); b.op(0x49); b.jump_if("move_done")
     b.push_str("_dir"); b.push_str("F"); b.op(0x1D)
     b.push_str("c_front"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
     b.push_int(1); b.push_int(1); b.get_var("w"); b.get_member("body"); b.get_member("char"); b.call_method("gotoAndStop", 1); b.op(0x17)
@@ -796,8 +797,9 @@ def build_order_helper_enterframe():
     b.label("p2_go")
     b.push_str("_targetSlot"); b.get_var("n"); b.op(0x1D)
     b.push_str("_targetOrd"); b.get_var("ord"); b.op(0x1D)
-    b.push_str("_tx"); b.push_int(540); b.op(0x1D)
+    b.push_str("_tx"); b.push_int(576); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
+    b.push_str("_packStep"); b.push_int(0); b.op(0x1D)
     b.push_str("_state"); b.push_int(2); b.op(0x1D)
     b.get_var("ord"); b.push_int(3); b.op(0x49); b.jump_if("p2_lbl3")
     b.get_var("ord"); b.push_int(2); b.op(0x49); b.jump_if("p2_lbl2")
@@ -831,12 +833,20 @@ def build_order_helper_enterframe():
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
-    # STATE 2: WALK_TO_TRAY -> PACK EXACT ORDERED POPCORN (Deliberately slower than order-taking!)
+    # STATE 2: WALK_TO_TRAY -> VISIBLY SCOOP & FILL BOX ONE SCOOP AT A TIME!
     b.label("st_tray")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
-    b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.get_var("_wait"); b.get_var("_packDelay"); b.op(0x48); b.jump_if("eh_done")
 
+    # Face right toward the popcorn tray while scooping!
+    b.get_var("_dir"); b.push_str("T"); b.op(0x49); b.jump_if("tray_faced")
+    b.push_str("_dir"); b.push_str("T"); b.op(0x1D)
+    b.push_str("c_right"); b.push_int(1); b.get_var("w"); b.get_member("body"); b.call_method("gotoAndStop", 1); b.op(0x17)
+    b.push_int(1); b.push_int(1); b.get_var("w"); b.get_member("body"); b.get_member("char"); b.call_method("gotoAndStop", 1); b.op(0x17)
+    b.label("tray_faced")
+
+    b.get_var("_packStep"); b.push_int(0); b.op(0x49); b.jump_if_not("tray_scoop_tick")
+
+    # _packStep == 0: Grab the matching empty box & show it visibly in front of the tray!
     emit_root_get(b, "mc_fnTray"); b.get_member("hoseWorking"); b.push_bool(True); b.op(0x49); b.jump_if("eh_done")
 
     b.push_str("mc"); emit_root_get_dyn(b, "mc_visitor", "_targetSlot"); b.op(0x1D)
@@ -846,7 +856,6 @@ def build_order_helper_enterframe():
     emit_root_get_dyn(b, "visitorGetBox", "_targetSlot"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
 
-    # Verify tray still has >= _targetOrd popcorn AND the customer's exact order size still matches!
     emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("_targetOrd"); b.push_int(1); b.op(0x0B); b.op(0x67); b.jump_if_not("tray_abort")
     b.get_var("mc"); b.get_member("mc_stayGauge"); b.get_member("mc_fnicon"); b.get_member("_currentframe")
     b.get_var("_targetOrd"); b.push_int(10); b.op(0x0C); b.op(0x49); b.jump_if_not("tray_abort")
@@ -878,10 +887,39 @@ def build_order_helper_enterframe():
     b.label("tb_done")
     b.push_str("_carryQual"); b.push_int(0); b.op(0x1D)
     b.push_str("_carryFrames"); b.push_int(0); b.op(0x42); b.op(0x1D)
-    b.push_str("s"); b.push_int(0); b.op(0x1D)
+    # Show EMPTY matching box held out toward tray so player sees it fill up!
+    b.push_str("cb"); b.get_var("w"); b.get_member("carryBox"); b.op(0x1D)
+    b.push_str("box"); b.get_var("_targetOrd"); b.op(0x47); b.push_int(1); b.get_var("cb"); b.call_method("gotoAndStop", 1); b.op(0x17)
+    b.push_str("none"); b.push_int(1); b.get_var("cb"); b.get_member("mc_funny"); b.call_method("gotoAndStop", 1); b.op(0x17)
+    b.get_var("cb"); b.push_str("_x"); b.push_int(16); b.set_member()
+    b.get_var("cb"); b.push_str("_y"); b.push_int(8); b.set_member()
+    b.get_var("cb"); b.push_str("_visible"); b.push_bool(True); b.set_member()
+    b.push_str("_packStep"); b.push_int(1); b.op(0x1D)
+    b.push_str("_wait"); b.push_int(0); b.op(0x1D)
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("담는중 (0/"); b.get_var("_targetOrd"); b.op(0x47); b.push_str(")"); b.op(0x47); b.set_member()
+    b.jump("eh_done")
 
-    b.label("tp_loop")
-    b.get_var("s"); b.get_var("_targetOrd"); b.op(0x48); b.jump_if_not("tp_end")
+    # _packStep >= 1: Visibly scoop ONE batch at a time with box-bob motion!
+    b.label("tray_scoop_tick")
+    b.push_str("cb"); b.get_var("w"); b.get_member("carryBox"); b.op(0x1D)
+    b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
+
+    # Gentle scooping bob motion on the held box (dip at frame 4, lift at frame 10)
+    b.get_var("_wait"); b.push_int(4); b.op(0x49); b.jump_if_not("tbob_chk2")
+    b.get_var("cb"); b.push_str("_y"); b.push_int(12); b.set_member()
+    b.jump("tbob_done")
+    b.label("tbob_chk2")
+    b.get_var("_wait"); b.push_int(10); b.op(0x49); b.jump_if_not("tbob_done")
+    b.get_var("cb"); b.push_str("_y"); b.push_int(5); b.set_member()
+    b.label("tbob_done")
+
+    b.get_var("_wait"); b.get_var("_packDelay"); b.op(0x48); b.jump_if("eh_done")
+
+    # Wait if hose is busy or tray is momentarily empty
+    emit_root_get(b, "mc_fnTray"); b.get_member("hoseWorking"); b.push_bool(True); b.op(0x49); b.jump_if("eh_done")
+    emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.push_int(0); b.op(0x67); b.jump_if_not("eh_done")
+
+    # Pop 1 scoop from mc_fnTray!
     b.push_str("q"); emit_root_get(b, "fnQualityArray"); emit_root_get(b, "outFunnyNum"); b.op(0x4E); b.op(0x1D)
     b.get_var("q"); b.push_int(1); b.call_func("isNaN", 1); b.jump_if_not("tq_ok")
     b.push_str("q"); b.push_int(90); b.op(0x1D)
@@ -903,16 +941,34 @@ def build_order_helper_enterframe():
     b.push_int(1); b.push_int(1); b.get_var("fnMc"); b.call_method("swapDepths", 1); b.op(0x17)
     b.push_int(0); b.get_var("fnMc"); b.call_method("removeMovieClip", 0); b.op(0x17)
 
-    b.push_str("s"); b.get_var("s"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.jump("tp_loop")
-    b.label("tp_end")
-
-    b.push_str("cb"); b.get_var("w"); b.get_member("carryBox"); b.op(0x1D)
-    b.push_str("box"); b.get_var("_targetOrd"); b.op(0x47); b.push_int(1); b.get_var("cb"); b.call_method("gotoAndStop", 1); b.op(0x17)
-    b.push_str("funny"); b.get_var("_targetOrd"); b.op(0x47); b.push_str("_"); b.op(0x47); b.get_var("_targetOrd"); b.op(0x47)
+    # Visually update held box to show the popcorn filling up layer by layer (funnyN_1 -> funnyN_2 -> funnyN_3)!
+    b.push_str("funny"); b.get_var("_targetOrd"); b.op(0x47); b.push_str("_"); b.op(0x47); b.get_var("_packStep"); b.op(0x47)
     b.push_int(1); b.get_var("cb"); b.get_member("mc_funny"); b.call_method("gotoAndStop", 1); b.op(0x17)
-    b.get_var("cb"); b.push_str("_visible"); b.push_bool(True); b.set_member()
+    b.get_var("cb"); b.push_str("_y"); b.push_int(8); b.set_member()
 
+    b.push_str("k"); b.push_int(1); b.op(0x1D)
+    b.label("cbapp_loop")
+    b.get_var("k"); b.push_int(12); b.op(0x67); b.jump_if("cbapp_end")
+    b.push_str("kf"); b.get_var("_carryFrames"); b.get_var("k"); b.op(0x4E); b.op(0x1D)
+    b.get_var("kf"); b.push_int(1); b.op(0x48); b.jump_if_not("cbkf_ok")
+    b.push_str("kf"); b.push_int(1); b.op(0x1D)
+    b.label("cbkf_ok")
+    b.get_var("kf"); b.push_int(1); b.get_var("cb"); b.get_member("mc_funny"); b.push_str("mc_fn"); b.get_var("_packStep"); b.op(0x47); b.push_str("_"); b.op(0x47); b.get_var("k"); b.op(0x47); b.op(0x4E); b.call_method("gotoAndStop", 1); b.op(0x17)
+    b.push_str("k"); b.get_var("k"); b.push_int(1); b.op(0x47); b.op(0x1D)
+    b.jump("cbapp_loop")
+    b.label("cbapp_end")
+
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("담는중 ("); b.get_var("_packStep"); b.op(0x47); b.push_str("/"); b.op(0x47); b.get_var("_targetOrd"); b.op(0x47); b.push_str(")"); b.op(0x47); b.set_member()
+
+    b.push_str("_packStep"); b.get_var("_packStep"); b.push_int(1); b.op(0x47); b.op(0x1D)
+    b.push_str("_wait"); b.push_int(0); b.op(0x1D)
+
+    # More scoops left? Stay at tray and scoop the next layer!
+    b.get_var("_packStep"); b.get_var("_targetOrd"); b.op(0x67); b.jump_if_not("eh_done")
+
+    # All scoops packed! Center box in hands and walk to customer!
+    b.get_var("cb"); b.push_str("_x"); b.push_int(0); b.set_member()
+    b.get_var("cb"); b.push_str("_y"); b.push_int(8); b.set_member()
     b.push_str("_tx"); emit_root_get_dyn(b, "mc_sellBox", "_targetSlot"); b.get_member("_x"); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
     b.push_str("_state"); b.push_int(3); b.op(0x1D)
@@ -926,6 +982,7 @@ def build_order_helper_enterframe():
     b.jump("eh_done")
 
     b.label("tray_abort")
+    b.get_var("w"); b.get_member("carryBox"); b.push_str("_visible"); b.push_bool(False); b.set_member()
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
@@ -1028,15 +1085,15 @@ def build_gamestart_doaction():
     b.push_str("ocost"); b.push_int(0); b.op(0x1D)
     b.push_str("ospd"); b.push_int(4); b.op(0x1D)
     b.push_str("oord"); b.push_int(8); b.op(0x1D)
-    b.push_str("opack"); b.push_int(42); b.op(0x1D)
-    b.push_str("odelv"); b.push_int(24); b.op(0x1D)
+    b.push_str("opack"); b.push_int(22); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(18); b.op(0x1D)
 
     b.get_var("ot"); b.push_int(2); b.op(0x49); b.jump_if_not("chk_t3")
     b.push_str("ocost"); b.push_int(40000); b.op(0x1D)
     b.push_str("ospd"); b.push_int(6); b.op(0x1D)
     b.push_str("oord"); b.push_int(4); b.op(0x1D)
-    b.push_str("opack"); b.push_int(22); b.op(0x1D)
-    b.push_str("odelv"); b.push_int(12); b.op(0x1D)
+    b.push_str("opack"); b.push_int(12); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(10); b.op(0x1D)
     b.jump("pay_ord")
 
     b.label("chk_t3")
@@ -1044,7 +1101,7 @@ def build_gamestart_doaction():
     b.push_str("ocost"); b.push_int(80000); b.op(0x1D)
     b.push_str("ospd"); b.push_int(9); b.op(0x1D)
     b.push_str("oord"); b.push_int(1); b.op(0x1D)
-    b.push_str("opack"); b.push_int(8); b.op(0x1D)
+    b.push_str("opack"); b.push_int(5); b.op(0x1D)
     b.push_str("odelv"); b.push_int(4); b.op(0x1D)
 
     b.label("pay_ord")
@@ -1058,8 +1115,8 @@ def build_gamestart_doaction():
     b.push_str("ot"); b.push_int(1); b.op(0x1D)
     b.push_str("ospd"); b.push_int(4); b.op(0x1D)
     b.push_str("oord"); b.push_int(8); b.op(0x1D)
-    b.push_str("opack"); b.push_int(42); b.op(0x1D)
-    b.push_str("odelv"); b.push_int(24); b.op(0x1D)
+    b.push_str("opack"); b.push_int(22); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(18); b.op(0x1D)
 
     b.label("launch_ord")
     b.push_str("ow")
@@ -1082,6 +1139,7 @@ def build_gamestart_doaction():
     b.op(0x1D)
     b.get_var("hmc"); b.push_str("_mounted"); b.push_int(0); b.set_member()
     b.get_var("hmc"); b.push_str("_state"); b.push_int(0); b.set_member()
+    b.get_var("hmc"); b.push_str("_packStep"); b.push_int(0); b.set_member()
     b.get_var("hmc"); b.push_str("_scan"); b.push_int(0); b.set_member()
     b.get_var("hmc"); b.push_str("_wait"); b.push_int(0); b.set_member()
     b.get_var("hmc"); b.push_str("_dir"); b.push_str("F"); b.set_member()
