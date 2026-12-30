@@ -48,8 +48,8 @@ export function exportRuffleSharedObjects(): Record<string, string> {
       const k = localStorage.key(i);
       if (!k) continue;
       if (k === SYNC_CODE_KEY) continue;
-      // Ruffle stores SharedObjects under keys containing the origin/path or FunittoFlash_Funcorn
-      if (k.includes('FunittoFlash_Funcorn') || k.includes('//') || k.startsWith('ruffle')) {
+      // Ruffle stores SharedObjects under keys containing the origin/path or FunittoFlash*
+      if (k.includes('FunittoFlash') || k.includes('//') || k.startsWith('ruffle')) {
         const val = localStorage.getItem(k);
         if (val !== null) snapshot[k] = val;
       }
