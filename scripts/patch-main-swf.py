@@ -731,7 +731,7 @@ def build_order_helper_enterframe():
 
     # STATE 0: DECIDE (Priority 1: Take order first -> Priority 2: Fetch matching popcorn)
     b.push_str("_scan"); b.get_var("_scan"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.get_var("_scan"); b.push_int(6); b.op(0x48); b.jump_if("eh_done")
+    b.get_var("_scan"); b.push_int(2); b.op(0x48); b.jump_if("eh_done")
     b.push_str("_scan"); b.push_int(0); b.op(0x1D)
 
     b.push_str("n"); b.push_int(1); b.op(0x1D)
@@ -799,7 +799,13 @@ def build_order_helper_enterframe():
     b.push_str("_tx"); b.push_int(540); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
     b.push_str("_state"); b.push_int(2); b.op(0x1D)
-    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.get_var("ord"); b.push_str("인분 담으러!"); b.op(0x47); b.set_member()
+    b.get_var("ord"); b.push_int(3); b.op(0x49); b.jump_if("p2_lbl3")
+    b.get_var("ord"); b.push_int(2); b.op(0x49); b.jump_if("p2_lbl2")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("1인분(소) 담으러!"); b.set_member(); b.jump("eh_done")
+    b.label("p2_lbl2")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("2인분(중) 담으러!"); b.set_member(); b.jump("eh_done")
+    b.label("p2_lbl3")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("3인분(대) 담으러!"); b.set_member()
     b.jump("eh_done")
 
     b.label("p2_next")
@@ -811,11 +817,11 @@ def build_order_helper_enterframe():
     b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("주문·배달 대기"); b.set_member()
     b.jump("eh_done")
 
-    # STATE 1: WALK_TO_ORDER
+    # STATE 1: WALK_TO_ORDER (Quick & responsive — takes orders FIRST!)
     b.label("st_order")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
     b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.get_var("_wait"); b.get_var("_workDelay"); b.op(0x48); b.jump_if("eh_done")
+    b.get_var("_wait"); b.get_var("_orderDelay"); b.op(0x48); b.jump_if("eh_done")
 
     b.push_str("mc"); emit_root_get_dyn(b, "mc_visitor", "_targetSlot"); b.op(0x1D)
     b.get_var("mc"); b.get_member("stat"); b.push_str("stay"); b.op(0x49); b.jump_if_not("ord_back0")
@@ -825,11 +831,11 @@ def build_order_helper_enterframe():
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
-    # STATE 2: WALK_TO_TRAY -> PACK EXACT ORDERED POPCORN
+    # STATE 2: WALK_TO_TRAY -> PACK EXACT ORDERED POPCORN (Deliberately slower than order-taking!)
     b.label("st_tray")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
     b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
-    b.get_var("_wait"); b.get_var("_workDelay"); b.op(0x48); b.jump_if("eh_done")
+    b.get_var("_wait"); b.get_var("_packDelay"); b.op(0x48); b.jump_if("eh_done")
 
     emit_root_get(b, "mc_fnTray"); b.get_member("hoseWorking"); b.push_bool(True); b.op(0x49); b.jump_if("eh_done")
 
@@ -910,16 +916,24 @@ def build_order_helper_enterframe():
     b.push_str("_tx"); emit_root_get_dyn(b, "mc_sellBox", "_targetSlot"); b.get_member("_x"); b.op(0x1D)
     b.push_str("_wait"); b.push_int(0); b.op(0x1D)
     b.push_str("_state"); b.push_int(3); b.op(0x1D)
-    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.get_var("_targetOrd"); b.push_str("인분 배달중!"); b.op(0x47); b.set_member()
+    b.get_var("_targetOrd"); b.push_int(3); b.op(0x49); b.jump_if("d_lbl3")
+    b.get_var("_targetOrd"); b.push_int(2); b.op(0x49); b.jump_if("d_lbl2")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("1인분(소) 배달중!"); b.set_member(); b.jump("eh_done")
+    b.label("d_lbl2")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("2인분(중) 배달중!"); b.set_member(); b.jump("eh_done")
+    b.label("d_lbl3")
+    b.get_var("w"); b.get_member("tag"); b.push_str("text"); b.push_str("3인분(대) 배달중!"); b.set_member()
     b.jump("eh_done")
 
     b.label("tray_abort")
     b.push_str("_state"); b.push_int(0); b.op(0x1D)
     b.jump("eh_done")
 
-    # STATE 3: WALK_TO_DELIVER
+    # STATE 3: WALK_TO_DELIVER (Wait _deliverDelay at counter before placing box so delivery pace feels natural!)
     b.label("st_deliver")
     b.get_var("_arrived"); b.push_int(1); b.op(0x49); b.jump_if_not("eh_done")
+    b.push_str("_wait"); b.get_var("_wait"); b.push_int(1); b.op(0x47); b.op(0x1D)
+    b.get_var("_wait"); b.get_var("_deliverDelay"); b.op(0x48); b.jump_if("eh_done")
 
     b.get_var("w"); b.get_member("carryBox"); b.push_str("_visible"); b.push_bool(False); b.set_member()
 
@@ -1013,19 +1027,25 @@ def build_gamestart_doaction():
 
     b.push_str("ocost"); b.push_int(0); b.op(0x1D)
     b.push_str("ospd"); b.push_int(4); b.op(0x1D)
-    b.push_str("odel"); b.push_int(18); b.op(0x1D)
+    b.push_str("oord"); b.push_int(8); b.op(0x1D)
+    b.push_str("opack"); b.push_int(42); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(24); b.op(0x1D)
 
     b.get_var("ot"); b.push_int(2); b.op(0x49); b.jump_if_not("chk_t3")
     b.push_str("ocost"); b.push_int(40000); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(7); b.op(0x1D)
-    b.push_str("odel"); b.push_int(8); b.op(0x1D)
+    b.push_str("ospd"); b.push_int(6); b.op(0x1D)
+    b.push_str("oord"); b.push_int(4); b.op(0x1D)
+    b.push_str("opack"); b.push_int(22); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(12); b.op(0x1D)
     b.jump("pay_ord")
 
     b.label("chk_t3")
     b.get_var("ot"); b.push_int(3); b.op(0x49); b.jump_if_not("pay_ord")
     b.push_str("ocost"); b.push_int(80000); b.op(0x1D)
-    b.push_str("ospd"); b.push_int(11); b.op(0x1D)
-    b.push_str("odel"); b.push_int(2); b.op(0x1D)
+    b.push_str("ospd"); b.push_int(9); b.op(0x1D)
+    b.push_str("oord"); b.push_int(1); b.op(0x1D)
+    b.push_str("opack"); b.push_int(8); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(4); b.op(0x1D)
 
     b.label("pay_ord")
     b.get_var("ocost"); b.push_int(0); b.op(0x67); b.jump_if_not("launch_ord")
@@ -1037,7 +1057,9 @@ def build_gamestart_doaction():
     b.label("fallback_free")
     b.push_str("ot"); b.push_int(1); b.op(0x1D)
     b.push_str("ospd"); b.push_int(4); b.op(0x1D)
-    b.push_str("odel"); b.push_int(18); b.op(0x1D)
+    b.push_str("oord"); b.push_int(8); b.op(0x1D)
+    b.push_str("opack"); b.push_int(42); b.op(0x1D)
+    b.push_str("odelv"); b.push_int(24); b.op(0x1D)
 
     b.label("launch_ord")
     b.push_str("ow")
@@ -1050,10 +1072,10 @@ def build_gamestart_doaction():
     b.push_str("obg")
     b.push_int(9); b.push_str("tagBg"); b.push_int(2); b.get_var("ow"); b.call_method("createEmptyMovieClip", 2)
     b.op(0x1D)
-    b.get_var("obg"); b.push_str("_x"); b.push_int(-42); b.set_member()
+    b.get_var("obg"); b.push_str("_x"); b.push_int(-46); b.set_member()
     b.get_var("obg"); b.push_str("_y"); b.push_int(-74); b.set_member()
-    emit_draw_box(b, lambda: b.get_var("obg"), 84, 16, 0xFFFFFF, 0x38BDF8, 1, 90)
-    emit_make_tf(b, lambda: b.get_var("ow"), "tag", 10, -42, -74, 84, 16, "주문·배달 대기", 9, 0x0F172A, True, "center")
+    emit_draw_box(b, lambda: b.get_var("obg"), 92, 16, 0xFFFFFF, 0x38BDF8, 1, 90)
+    emit_make_tf(b, lambda: b.get_var("ow"), "tag", 10, -46, -74, 92, 16, "주문·배달 대기", 9, 0x0F172A, True, "center")
 
     b.push_str("hmc")
     b.push_int(9998); b.push_str("mc_autoOrderHelper"); b.push_int(2); b.get_var("_root"); b.call_method("createEmptyMovieClip", 2)
@@ -1066,7 +1088,9 @@ def build_gamestart_doaction():
     b.get_var("hmc"); b.push_str("_tx"); b.push_int(468); b.set_member()
     b.get_var("hmc"); b.push_str("_tier"); b.get_var("ot"); b.set_member()
     b.get_var("hmc"); b.push_str("_speed"); b.get_var("ospd"); b.set_member()
-    b.get_var("hmc"); b.push_str("_workDelay"); b.get_var("odel"); b.set_member()
+    b.get_var("hmc"); b.push_str("_orderDelay"); b.get_var("oord"); b.set_member()
+    b.get_var("hmc"); b.push_str("_packDelay"); b.get_var("opack"); b.set_member()
+    b.get_var("hmc"); b.push_str("_deliverDelay"); b.get_var("odelv"); b.set_member()
     b.get_var("hmc"); b.push_str("onEnterFrame"); b.def_func_anon(build_order_helper_enterframe()); b.set_member()
 
     b.label("all_done")

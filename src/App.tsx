@@ -36,7 +36,7 @@ declare global {
 
 const GAME_SWF = {
   title: '펀콘공장 본게임 (저장가능버전 v1.1)',
-  url: './swf/funcorn_v1.1.swf',
+  url: './swf/funcorn_v1.1.swf?v=20261230d',
   width: 730,
   height: 520,
   badge: '730×520 · 24fps',
