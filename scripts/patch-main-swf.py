@@ -400,9 +400,58 @@ def emit_color_tint(b, target_fn, ra, ga, ba, rb, gb, bb):
     b.get_var("_ct"); b.push_int(1); b.get_var("_co"); b.call_method("setTransform", 1); b.op(0x17)
 
 
+def emit_sync_nickname(b, tag_suffix):
+    """Applies custom nickname from Ruffle flashvars (_root.custom_nick) or FunittoFlash_Funcorn SharedObject."""
+    # 1) Try Ruffle flashvars _root.custom_nick first (instant, full UTF-8, works even on brand-new saves!)
+    b.push_str("_uid"); emit_root_get(b, "custom_nick"); b.op(0x1D)
+    b.get_var("_uid"); b.op(0x96, b"\x03"); b.op(0x49); b.jump_if(f"nick_so_{tag_suffix}")
+    b.get_var("_uid"); b.push_str(""); b.op(0x49); b.jump_if(f"nick_so_{tag_suffix}")
+    b.get_var("_root"); b.push_str("user_id"); b.get_var("_uid"); b.set_member()
+    b.jump(f"nick_skip_{tag_suffix}")
+
+    # 2) Fallback: SharedObject FunittoFlash_Funcorn.data.user_id
+    b.label(f"nick_so_{tag_suffix}")
+    b.push_str("_so")
+    b.push_str("/"); b.push_str("FunittoFlash_Funcorn"); b.push_int(2)
+    b.get_var("SharedObject"); b.call_method("getLocal", 2)
+    b.op(0x1D)
+    b.push_str("_uid"); b.get_var("_so"); b.get_member("data"); b.get_member("user_id"); b.op(0x1D)
+    b.get_var("_uid"); b.op(0x96, b"\x03"); b.op(0x49); b.jump_if(f"nick_skip_{tag_suffix}")
+    b.get_var("_uid"); b.push_str(""); b.op(0x49); b.jump_if(f"nick_skip_{tag_suffix}")
+    b.get_var("_root"); b.push_str("user_id"); b.get_var("_uid"); b.set_member()
+    b.label(f"nick_skip_{tag_suffix}")
+
+
+def emit_keep_permanent_items(b, tag_suffix):
+    """
+    Ensures every purchased Special Shop item (itemFunc1..8, 10, 11) is PERMANENT:
+    once owned (> 0 in _root.itemFunctionK or SharedObject.data.itemFuncK / perm_itemFuncK),
+    always keeps both _root.itemFunctionK and SharedObject.data.itemFuncK at 9999 so it never expires!
+    """
+    b.push_str("_pso")
+    b.push_str("/"); b.push_str("FunittoFlash_Funcorn"); b.push_int(2)
+    b.get_var("SharedObject"); b.call_method("getLocal", 2)
+    b.op(0x1D)
+    b.push_str("_pd"); b.get_var("_pso"); b.get_member("data"); b.op(0x1D)
+
+    for k in (1, 2, 3, 4, 5, 6, 7, 8, 10, 11):
+        lbl_set = f"perm_set_{tag_suffix}_{k}"
+        lbl_next = f"perm_next_{tag_suffix}_{k}"
+        emit_root_get(b, f"itemFunction{k}"); b.push_int(0); b.op(0x67); b.jump_if(lbl_set)
+        b.get_var("_pd"); b.get_member(f"itemFunc{k}"); b.push_int(0); b.op(0x67); b.jump_if(lbl_set)
+        b.get_var("_pd"); b.get_member(f"perm_itemFunc{k}"); b.push_int(0); b.op(0x67); b.jump_if_not(lbl_next)
+        b.label(lbl_set)
+        b.get_var("_root"); b.push_str(f"itemFunction{k}"); b.push_int(9999); b.set_member()
+        b.get_var("_pd"); b.push_str(f"itemFunc{k}"); b.push_int(9999); b.set_member()
+        b.get_var("_pd"); b.push_str(f"perm_itemFunc{k}"); b.push_int(1); b.set_member()
+        b.label(lbl_next)
+
+
 def build_funshop_panel_doaction():
     b = AS2Builder()
 
+    emit_sync_nickname(b, "f20")
+    emit_keep_permanent_items(b, "f20")
     b.push_int(0); emit_root_get(b, "mc_extraHelperPanel"); b.call_method("removeMovieClip", 0); b.op(0x17)
 
     for vname, default_val in [("freeBtHelper", 0), ("freeSwHelper", 0), ("orderHelperTier", 0)]:
@@ -1032,6 +1081,8 @@ def build_order_helper_enterframe():
 def build_gamestart_doaction():
     b = AS2Builder()
 
+    emit_sync_nickname(b, "f30")
+    emit_keep_permanent_items(b, "f30")
     for cname in ("mc_extraHelperPanel", "mc_autoOrderHelper", "mc_freeTierLimiter", "mc_freeBtTag", "mc_freeSwTag", "mc_orderHelperWrap"):
         b.push_int(0); emit_root_get(b, cname); b.call_method("removeMovieClip", 0); b.op(0x17)
 
@@ -1217,8 +1268,10 @@ def patch_swf():
         tags.insert(f30_show_idx + off, bt)
     tags.insert(f30_show_idx + len(boy_helper_tags), make_export_assets_tag([(752, "orig_box"), (2887, "orig_char")]))
 
-    # 5) Cleanup DoActions on GameEnd (Frame 50) & Tutorial (Frame 60)
+    # 5) Cleanup DoActions + nickname sync + permanent items lock on GameEnd (Frame 50) & Tutorial (Frame 60)
     bc = AS2Builder()
+    emit_sync_nickname(bc, "f50")
+    emit_keep_permanent_items(bc, "f50")
     for cname in ("mc_autoOrderHelper", "mc_freeTierLimiter", "mc_extraHelperPanel", "mc_freeBtTag", "mc_freeSwTag", "mc_orderHelperWrap"):
         bc.push_int(0); emit_root_get(bc, cname); bc.call_method("removeMovieClip", 0); bc.op(0x17)
     cleanup_bytes = bc.finish(with_end=True)

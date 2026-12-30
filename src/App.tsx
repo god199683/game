@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   CloudDownload,
   CloudUpload,
   Maximize2,
@@ -7,6 +8,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  UserPen,
 } from 'lucide-react';
 import {
   backupSharedObjectsToCloud,
@@ -14,12 +16,17 @@ import {
   getOrCreateSyncCode,
   restoreSharedObjectsFromCloud,
 } from './lib/supabase';
+import { DEFAULT_NICKNAME, readPlayerNickname, savePlayerNickname } from './lib/sol';
 import { SpecialShop } from './components/SpecialShop';
 
 type ActiveTab = 'game' | 'shop';
 
 interface RufflePlayerElement extends HTMLElement {
-  load: (options: string | { url: string; allowScriptAccess?: boolean }) => Promise<void>;
+  load: (
+    options:
+      | string
+      | { url: string; allowScriptAccess?: boolean; parameters?: Record<string, string> },
+  ) => Promise<void>;
   enterFullscreen?: () => void;
 }
 
@@ -36,7 +43,7 @@ declare global {
 
 const GAME_SWF = {
   title: '펀콘공장 본게임 (저장가능버전 v1.1)',
-  url: './swf/funcorn_v1.1.swf?v=20261230e',
+  url: './swf/funcorn_v1.1.swf?v=20261230f',
   width: 730,
   height: 520,
   badge: '730×520 · 24fps',
@@ -48,6 +55,10 @@ export const App: React.FC = () => {
   const [syncCode, setSyncCodeState] = useState(() => getOrCreateSyncCode());
   const [restoreInput, setRestoreInput] = useState('');
   const [showCloudPanel, setShowCloudPanel] = useState(false);
+  const [showNickPanel, setShowNickPanel] = useState(false);
+  const [nickname, setNickname] = useState(() => readPlayerNickname());
+  const [nickDraft, setNickDraft] = useState(() => readPlayerNickname());
+  const [nickMsg, setNickMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -85,6 +96,9 @@ export const App: React.FC = () => {
         .load({
           url: GAME_SWF.url,
           allowScriptAccess: true,
+          parameters: {
+            custom_nick: readPlayerNickname(),
+          },
         })
         .catch((err) => {
           if (!cancelled) {
@@ -126,6 +140,16 @@ export const App: React.FC = () => {
     setBusy(false);
   };
 
+  const handleSaveNickname = (nextRaw?: string) => {
+    const saved = savePlayerNickname(nextRaw ?? nickDraft);
+    setNickname(saved);
+    setNickDraft(saved);
+    setNickMsg(`닉네임을 '${saved}'(으)로 적용했습니다! (게임 내 아이디·정산표에 자동 반영)`);
+    if (activeTab === 'game') {
+      setReloadNonce((n) => n + 1);
+    }
+  };
+
   const handleCloudRestore = async () => {
     if (!restoreInput.trim()) return;
     setBusy(true);
@@ -134,6 +158,9 @@ export const App: React.FC = () => {
     setBusy(false);
     if (res.restoredCount > 0) {
       setSyncCodeState(restoreInput.trim().toUpperCase());
+      const restoredNick = readPlayerNickname();
+      setNickname(restoredNick);
+      setNickDraft(restoredNick);
       setReloadNonce((n) => n + 1);
     }
   };
@@ -144,6 +171,9 @@ export const App: React.FC = () => {
     for (const key of Object.keys(saved)) {
       localStorage.removeItem(key);
     }
+    localStorage.removeItem('funcorn_player_nickname');
+    setNickname(DEFAULT_NICKNAME);
+    setNickDraft(DEFAULT_NICKNAME);
     setStatusMsg('로컬 세이브를 초기화했습니다.');
     setReloadNonce((n) => n + 1);
   };
@@ -172,8 +202,23 @@ export const App: React.FC = () => {
 
           <div className="tool-actions">
             <button
+              className={`btn-fun ${showNickPanel ? 'btn-pink' : 'btn-white'}`}
+              onClick={() => {
+                setShowNickPanel((v) => !v);
+                setShowCloudPanel(false);
+                setNickMsg(null);
+                setNickDraft(nickname);
+              }}
+              title="게임 내 아이디(닉네임) 변경"
+            >
+              <UserPen size={15} /> {nickname}
+            </button>
+            <button
               className="btn-fun btn-sky"
-              onClick={() => setShowCloudPanel((v) => !v)}
+              onClick={() => {
+                setShowCloudPanel((v) => !v);
+                setShowNickPanel(false);
+              }}
               title="클라우드 세이브 백업/불러오기"
             >
               <CloudUpload size={15} /> 세이브 ({syncCode})
@@ -198,6 +243,54 @@ export const App: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Nickname Change Bar */}
+        {showNickPanel && (
+          <div className="cloud-panel">
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800 }}>
+                🏷️ 게임 내 아이디(닉네임) 변경 · 한글/영문/숫자 최대 12자 (FUNSHOP·본게임·정산표에 자동 표시)
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveNickname();
+                }}
+                style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <input
+                  value={nickDraft}
+                  onChange={(e) => setNickDraft(e.target.value)}
+                  maxLength={12}
+                  placeholder="닉네임 입력 (최대 12자)"
+                  className="code-input"
+                  style={{ width: 170, textTransform: 'none' }}
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  className="btn-fun btn-green"
+                  style={{ padding: '5px 12px', fontSize: 12.5 }}
+                >
+                  <Check size={14} /> 적용
+                </button>
+                <button
+                  type="button"
+                  className="btn-fun btn-white"
+                  style={{ padding: '5px 10px', fontSize: 12.5 }}
+                  onClick={() => handleSaveNickname(DEFAULT_NICKNAME)}
+                >
+                  기본값({DEFAULT_NICKNAME})
+                </button>
+              </form>
+            </div>
+            {nickMsg && (
+              <div style={{ marginTop: 6, fontSize: 12, fontWeight: 800, color: '#15803d' }}>
+                ✅ {nickMsg}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Optional Cloud Save Backup/Restore Bar */}
         {showCloudPanel && (
@@ -260,7 +353,7 @@ export const App: React.FC = () => {
               </>
             ) : (
               <>
-                현재 화면: <b>특수 아이템 상점</b> (원가 1/10 · fun 결제)
+                현재 화면: <b>특수 아이템 상점</b> (원가 1/10 · 1회 구매 영구 적용)
               </>
             )}
           </span>

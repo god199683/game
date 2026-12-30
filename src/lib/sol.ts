@@ -2,6 +2,9 @@
 // Reads and writes the exact "<hostname>//FunittoFlash_Funcorn" entry used by Ruffle.
 
 export const SHARED_OBJECT_NAME = 'FunittoFlash_Funcorn';
+export const DEFAULT_NICKNAME = 'Funitto';
+export const PERMANENT_USES_VALUE = 9999;
+const NICKNAME_STORAGE_KEY = 'funcorn_player_nickname';
 
 export interface SpecialShopItem {
   index: number;
@@ -96,7 +99,7 @@ export const SPECIAL_SHOP_ITEMS: SpecialShopItem[] = [
     requires: {
       solKey: 'itemFunc5',
       name: '튀김통(중)',
-      message: '튀김통(중)을 먼저 구매해 주세요. (튀김통(대) 보유 횟수는 중 보유 횟수를 초과할 수 없습니다)',
+      message: '튀김통(중)을 먼저 영구 구매해 주세요.',
     },
   },
   {
@@ -137,7 +140,7 @@ export const SPECIAL_SHOP_ITEMS: SpecialShopItem[] = [
     requires: {
       solKey: 'itemFunc1',
       name: '펀콘통(중)',
-      message: '펀콘통(중)을 먼저 구매해 주세요. (펀콘통(대) 보유 횟수는 중 보유 횟수를 초과할 수 없습니다)',
+      message: '펀콘통(중)을 먼저 영구 구매해 주세요.',
     },
   },
   {
@@ -512,10 +515,49 @@ export function ensureDefaultFreeHelpersInitialized(): FreeHelperSettings {
   return readFreeHelperSettings();
 }
 
+export function readPlayerNickname(): string {
+  try {
+    const rec = readFuncornSol();
+    const solNick = rec?.data?.user_id;
+    if (typeof solNick === 'string' && solNick.trim().length > 0) {
+      return solNick.trim().slice(0, 12);
+    }
+    const stored = localStorage.getItem(NICKNAME_STORAGE_KEY);
+    if (stored && stored.trim().length > 0) {
+      return stored.trim().slice(0, 12);
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_NICKNAME;
+}
+
+export function savePlayerNickname(raw: string): string {
+  const clean = raw.trim().slice(0, 12) || DEFAULT_NICKNAME;
+  try {
+    localStorage.setItem(NICKNAME_STORAGE_KEY, clean);
+    const rec = readFuncornSol();
+    const nextData: Record<string, SolValue> = rec ? { ...rec.data } : { valid: false };
+    nextData.user_id = clean;
+    writeFuncornSol(nextData, rec?.storageKey);
+  } catch {
+    // ignore
+  }
+  return clean;
+}
+
 export interface PurchaseResult {
   ok: boolean;
   message: string;
   updatedData?: Record<string, SolValue>;
+}
+
+export function isPermanentItemOwned(
+  data: Record<string, SolValue> | null | undefined,
+  solKey: string,
+): boolean {
+  if (!data) return false;
+  return numField(data, solKey, 0) > 0 || numField(data, `perm_${solKey}`, 0) > 0;
 }
 
 export function purchaseSpecialItem(item: SpecialShopItem): PurchaseResult {
@@ -528,6 +570,20 @@ export function purchaseSpecialItem(item: SpecialShopItem): PurchaseResult {
   }
 
   const d: Record<string, SolValue> = { ...rec.data };
+  if (isPermanentItemOwned(d, item.solKey)) {
+    return {
+      ok: false,
+      message: `'${item.name}'은(는) 이미 영구 보유 중인 아이템입니다.`,
+    };
+  }
+
+  if (item.requires && !isPermanentItemOwned(d, item.requires.solKey)) {
+    return {
+      ok: false,
+      message: item.requires.message,
+    };
+  }
+
   const money = numField(d, 'total_GameMoney', 0);
   if (money < item.price) {
     return {
@@ -536,26 +592,24 @@ export function purchaseSpecialItem(item: SpecialShopItem): PurchaseResult {
     };
   }
 
-  const currentUses = numField(d, item.solKey, 0);
-  if (item.requires) {
-    const prereqUses = numField(d, item.requires.solKey, 0);
-    if (prereqUses < currentUses + item.usesPerBuy) {
-      return {
-        ok: false,
-        message: item.requires.message,
-      };
+  // Upgrade any previously owned items to permanent value as well
+  for (const sp of SPECIAL_SHOP_ITEMS) {
+    if (isPermanentItemOwned(d, sp.solKey)) {
+      d[sp.solKey] = PERMANENT_USES_VALUE;
+      d[`perm_${sp.solKey}`] = 1;
     }
   }
 
   d.total_GameMoney = money - item.price;
-  d[item.solKey] = currentUses + item.usesPerBuy;
+  d[item.solKey] = PERMANENT_USES_VALUE;
+  d[`perm_${item.solKey}`] = 1;
   d.valid = true;
   if (d.ver === undefined) d.ver = 1.1;
 
   writeFuncornSol(d, rec.storageKey);
   return {
     ok: true,
-    message: `'${item.name}' 구매 완료! (+${item.usesPerBuy}회 사용 가능 · 남은 보유재산: ${(money - item.price).toLocaleString()} fun)`,
+    message: `'${item.name}' 영구 구매 완료! (영구 적용 · 남은 보유재산: ${(money - item.price).toLocaleString()} fun)`,
     updatedData: d,
   };
 }

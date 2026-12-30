@@ -12,6 +12,7 @@ import {
   FuncornSolRecord,
   SPECIAL_SHOP_ITEMS,
   SpecialShopItem,
+  isPermanentItemOwned,
   numField,
   purchaseSpecialItem,
   readFuncornSol,
@@ -47,6 +48,9 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
   const workday = numField(data, 'total_Workday', 0);
   const visitor = numField(data, 'total_Visitor', 0);
   const satisfaction = numField(data, 'total_Satisfaction', 0);
+  const ownedCount = hasValidSave
+    ? SPECIAL_SHOP_ITEMS.filter((item) => isPermanentItemOwned(data, item.solKey)).length
+    : 0;
 
   const handleBuy = (item: SpecialShopItem) => {
     const res = purchaseSpecialItem(item);
@@ -73,7 +77,7 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
             <div>
               <h2 className="shop-heading">펀콘 공장 특수 아이템 상점</h2>
               <p className="shop-sub">
-                모든 특수 아이템 가격이 <b>1/10 (0 하나 할인)</b>으로 조정되어 게임 내 <b>fun</b>으로 바로 구매할 수 있습니다.
+                모든 특수 아이템을 <b>1/10 가격(fun)</b>으로 한 번만 구매하면 횟수 소모 없이 <b>영구 적용</b>됩니다.
               </p>
             </div>
           </div>
@@ -111,6 +115,12 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
               <span className="stat-label">서비스 만족</span>
               <strong className="stat-val">{satisfaction.toLocaleString()}</strong>
             </div>
+            <div className="stat-chip">
+              <span className="stat-label">영구 아이템</span>
+              <strong className="stat-val" style={{ color: '#15803d' }}>
+                {ownedCount} / {SPECIAL_SHOP_ITEMS.length}
+              </strong>
+            </div>
           </div>
         ) : (
           <div className="shop-empty-save">
@@ -135,7 +145,7 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
         <div className="section-header-row">
           <div className="section-title">
             <Sparkles size={18} />
-            <span>특수 업그레이드 아이템 (10종 · fun 결제)</span>
+            <span>특수 영구 업그레이드 (10종 · 1회 구매 영구 적용)</span>
           </div>
           <div className="category-tabs">
             {(
@@ -160,23 +170,21 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
 
         <div className="shop-items-grid">
           {filteredItems.map((item) => {
-            const ownedUses = hasValidSave ? numField(data, item.solKey, 0) : 0;
-            const prereqUses =
-              item.requires && hasValidSave ? numField(data, item.requires.solKey, 0) : Infinity;
-            const prereqBlocked = Boolean(
-              item.requires && hasValidSave && prereqUses < ownedUses + item.usesPerBuy
-            );
+            const isOwned = hasValidSave && isPermanentItemOwned(data, item.solKey);
+            const prereqOwned =
+              !item.requires || (hasValidSave && isPermanentItemOwned(data, item.requires.solKey));
+            const prereqBlocked = Boolean(item.requires && hasValidSave && !isOwned && !prereqOwned);
             const canAfford = hasValidSave && money >= item.price;
-            const canBuy = hasValidSave && canAfford && !prereqBlocked;
+            const canBuy = hasValidSave && !isOwned && canAfford && !prereqBlocked;
 
             return (
-              <article key={item.id} className={`item-card ${ownedUses > 0 ? 'owned' : ''}`}>
+              <article key={item.id} className={`item-card ${isOwned ? 'owned' : ''}`}>
                 <div className="item-card-top">
                   <span className={`item-cat-tag cat-${item.category}`}>
                     {CATEGORY_LABEL[item.category]}
                   </span>
-                  <span className={`item-owned-badge ${ownedUses > 0 ? 'has-stock' : ''}`}>
-                    {hasValidSave ? `보유 ${ownedUses}회` : '세이브 대기'}
+                  <span className={`item-owned-badge ${isOwned ? 'has-stock' : ''}`}>
+                    {!hasValidSave ? '세이브 대기' : isOwned ? '✓ 영구 보유' : '미보유'}
                   </span>
                 </div>
 
@@ -187,10 +195,10 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
                 <div className="item-body">
                   <div className="item-name-line">
                     <h3 className="item-name">{item.name}</h3>
-                    <span className="item-uses-tag">+{item.usesPerBuy}회</span>
+                    <span className="item-uses-tag">영구</span>
                   </div>
                   <p className="item-desc">{item.description}</p>
-                  {item.requires && (
+                  {item.requires && !isOwned && (
                     <div className="item-prereq-note">
                       선행 필요: <b>{item.requires.name}</b>
                     </div>
@@ -208,26 +216,30 @@ export const SpecialShop: React.FC<SpecialShopProps> = ({ onGoToGame }) => {
                   </div>
                   <button
                     type="button"
-                    className={`btn-fun ${canBuy ? 'btn-gold' : 'btn-white'} item-buy-btn`}
-                    disabled={!hasValidSave}
+                    className={`btn-fun ${isOwned ? 'btn-green' : canBuy ? 'btn-gold' : 'btn-white'} item-buy-btn`}
+                    disabled={!hasValidSave || isOwned}
                     onClick={() => handleBuy(item)}
                     title={
                       !hasValidSave
                         ? '본게임에서 먼저 1일차를 진행해 세이브를 만들어 주세요'
+                        : isOwned
+                        ? '이미 영구 보유 중인 아이템입니다'
                         : prereqBlocked
                         ? item.requires?.message
                         : !canAfford
                         ? 'fun이 부족합니다'
-                        : `${item.name} 구매`
+                        : `${item.name} 영구 구매`
                     }
                   >
                     {!hasValidSave
                       ? '세이브 필요'
+                      : isOwned
+                      ? '✓ 영구 보유중'
                       : prereqBlocked
                       ? '선행 필요'
                       : !canAfford
                       ? '펀 부족'
-                      : '구매하기'}
+                      : '영구 구매'}
                   </button>
                 </div>
               </article>
