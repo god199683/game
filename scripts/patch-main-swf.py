@@ -764,27 +764,34 @@ def build_order_helper_enterframe():
     emit_root_get_dyn(b, "visitorGetBox", "n"); b.push_bool(True); b.op(0x49); b.jump_if("p2_next")
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("p2_next")
 
+    # Strictly require the customer's order icon to be displayed on mc_stayGauge.mc_fnicon!
+    # Sprite 996 labels: frame 10 = fn1 (1인분 소), frame 20 = fn2 (2인분 중), frame 30 = fn3 (3인분 대).
+    # Using exact equality (== 10 / == 20 / == 30) guarantees undefined/balloon frames NEVER fall through to 3인분!
     b.push_str("ff")
     b.get_var("mc"); b.get_member("mc_stayGauge"); b.get_member("mc_fnicon"); b.get_member("_currentframe")
     b.op(0x1D)
-    b.get_var("ff"); b.push_int(10); b.op(0x48); b.jump_if("p2_next")
-    b.get_var("ff"); b.push_int(30); b.op(0x48); b.jump_if("p2_o2")
-    b.push_str("ord"); b.push_int(3); b.op(0x1D); b.jump("p2_chk")
-    b.label("p2_o2")
-    b.get_var("ff"); b.push_int(20); b.op(0x48); b.jump_if("p2_o1")
-    b.push_str("ord"); b.push_int(2); b.op(0x1D); b.jump("p2_chk")
+    b.get_var("ff"); b.push_int(10); b.op(0x49); b.jump_if("p2_o1")
+    b.get_var("ff"); b.push_int(20); b.op(0x49); b.jump_if("p2_o2")
+    b.get_var("ff"); b.push_int(30); b.op(0x49); b.jump_if("p2_o3")
+    b.jump("p2_next")
+
     b.label("p2_o1")
-    b.push_str("ord"); b.push_int(1); b.op(0x1D)
+    b.push_str("ord"); b.push_int(1); b.op(0x1D); b.jump("p2_chk")
+    b.label("p2_o2")
+    b.push_str("ord"); b.push_int(2); b.op(0x1D); b.jump("p2_chk")
+    b.label("p2_o3")
+    b.push_str("ord"); b.push_int(3); b.op(0x1D)
 
     b.label("p2_chk")
-    emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("ord"); b.op(0x48); b.jump_if("p2_next")
+    # Safe > (ord - 1) check so undefined/0 mc_fnTray.num ALWAYS skips cleanly in AS2!
+    emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("ord"); b.push_int(1); b.op(0x0B); b.op(0x67); b.jump_if_not("p2_next")
     b.get_var("ord"); b.push_int(3); b.op(0x49); b.jump_if("p2_b3")
     b.get_var("ord"); b.push_int(2); b.op(0x49); b.jump_if("p2_b2")
-    emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x48); b.jump_if("p2_next"); b.jump("p2_go")
+    emit_root_get(b, "itemMaterial5"); b.push_int(0); b.op(0x67); b.jump_if_not("p2_next"); b.jump("p2_go")
     b.label("p2_b2")
-    emit_root_get(b, "itemMaterial4"); b.push_int(1); b.op(0x48); b.jump_if("p2_next"); b.jump("p2_go")
+    emit_root_get(b, "itemMaterial4"); b.push_int(0); b.op(0x67); b.jump_if_not("p2_next"); b.jump("p2_go")
     b.label("p2_b3")
-    emit_root_get(b, "itemMaterial3"); b.push_int(1); b.op(0x48); b.jump_if("p2_next")
+    emit_root_get(b, "itemMaterial3"); b.push_int(0); b.op(0x67); b.jump_if_not("p2_next")
 
     b.label("p2_go")
     b.push_str("_targetSlot"); b.get_var("n"); b.op(0x1D)
@@ -833,11 +840,14 @@ def build_order_helper_enterframe():
     emit_root_get_dyn(b, "visitorGetBox", "_targetSlot"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
     b.get_var("mcBox"); b.get_member("_visible"); b.push_bool(True); b.op(0x49); b.jump_if("tray_abort")
 
-    emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("_targetOrd"); b.op(0x48); b.jump_if("tray_abort")
+    # Verify tray still has >= _targetOrd popcorn AND the customer's exact order size still matches!
+    emit_root_get(b, "mc_fnTray"); b.get_member("num"); b.get_var("_targetOrd"); b.push_int(1); b.op(0x0B); b.op(0x67); b.jump_if_not("tray_abort")
+    b.get_var("mc"); b.get_member("mc_stayGauge"); b.get_member("mc_fnicon"); b.get_member("_currentframe")
+    b.get_var("_targetOrd"); b.push_int(10); b.op(0x0C); b.op(0x49); b.jump_if_not("tray_abort")
 
     b.get_var("_targetOrd"); b.push_int(3); b.op(0x49); b.jump_if("tb_3")
     b.get_var("_targetOrd"); b.push_int(2); b.op(0x49); b.jump_if("tb_2")
-    emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x48); b.jump_if("tray_abort")
+    emit_root_get(b, "itemMaterial5"); b.push_int(0); b.op(0x67); b.jump_if_not("tray_abort")
     b.get_var("_root"); b.push_str("itemMaterial5"); emit_root_get(b, "itemMaterial5"); b.push_int(1); b.op(0x0B); b.set_member()
     b.get_var("_root"); b.push_str("usedBoxNum1"); emit_root_get(b, "usedBoxNum1"); b.push_int(1); b.op(0x47); b.set_member()
     emit_root_get(b, "itemMaterial5"); b.push_int(0); b.op(0x49); b.jump_if_not("tb_done")
@@ -845,7 +855,7 @@ def build_order_helper_enterframe():
     b.jump("tb_done")
 
     b.label("tb_2")
-    emit_root_get(b, "itemMaterial4"); b.push_int(1); b.op(0x48); b.jump_if("tray_abort")
+    emit_root_get(b, "itemMaterial4"); b.push_int(0); b.op(0x67); b.jump_if_not("tray_abort")
     b.get_var("_root"); b.push_str("itemMaterial4"); emit_root_get(b, "itemMaterial4"); b.push_int(1); b.op(0x0B); b.set_member()
     b.get_var("_root"); b.push_str("usedBoxNum2"); emit_root_get(b, "usedBoxNum2"); b.push_int(1); b.op(0x47); b.set_member()
     emit_root_get(b, "itemMaterial4"); b.push_int(0); b.op(0x49); b.jump_if_not("tb_done")
@@ -853,7 +863,7 @@ def build_order_helper_enterframe():
     b.jump("tb_done")
 
     b.label("tb_3")
-    emit_root_get(b, "itemMaterial3"); b.push_int(1); b.op(0x48); b.jump_if("tray_abort")
+    emit_root_get(b, "itemMaterial3"); b.push_int(0); b.op(0x67); b.jump_if_not("tray_abort")
     b.get_var("_root"); b.push_str("itemMaterial3"); emit_root_get(b, "itemMaterial3"); b.push_int(1); b.op(0x0B); b.set_member()
     b.get_var("_root"); b.push_str("usedBoxNum3"); emit_root_get(b, "usedBoxNum3"); b.push_int(1); b.op(0x47); b.set_member()
     emit_root_get(b, "itemMaterial3"); b.push_int(0); b.op(0x49); b.jump_if_not("tb_done")
