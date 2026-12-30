@@ -4,6 +4,8 @@ Patch Hanbang Blues SWFs (normal, Easy, SE):
      via a matching traditional amber jar button ("아이템 상점") next to "마을로 나가기".
   2) Make ALL owned & newly purchased items PERMANENT (never lose rounds/uses, never expire
      on use or at end-of-day save; all owned items stay at 999 uses/rounds permanently).
+  3) Divide all Item Shop prices by 10 (remove one zero: e.g. 8,000 냥 -> 800 냥) for both
+     displayed price text and actual purchase cost across all tabs and pages.
 
 Idempotent: strips any previous __HANBANG_ROOM_SHOP_PATCH__ DoAction tag before inserting fresh bytecode.
 """
@@ -15,6 +17,7 @@ MARKER = "__HANBANG_ROOM_SHOP_PATCH__"
 
 # --- Minimal, exact AS2 (SWF v8, UTF-8) bytecode builder ---
 OP_END = 0x00
+OP_DIVIDE = 0x0D
 OP_ADD2 = 0x47
 OP_LESS2 = 0x48
 OP_EQUALS2 = 0x49
@@ -73,6 +76,13 @@ class Asm:
 
     def push_bool(self, val: bool):
         b = bytes([5, 1 if val else 0])
+        self.buf.append(OP_PUSH)
+        self.buf.extend(struct.pack("<H", len(b)))
+        self.buf.extend(b)
+        return self
+
+    def push_null(self):
+        b = bytes([2])
         self.buf.append(OP_PUSH)
         self.buf.extend(struct.pack("<H", len(b)))
         self.buf.extend(b)
@@ -354,6 +364,131 @@ def build_item_used_check_wrapper_body() -> bytes:
     return a.bytes()
 
 
+def build_item_list_set_wrapper_body() -> bytes:
+    """
+    _root.itemListSet = function(_mc, _catNum, _pageNum, _state) {
+      _root.__origItemListSet(_mc, _catNum, _pageNum, _state);
+      if (_mc != undefined && _mc.onEnterFrame != undefined && _mc.onEnterFrame != null) {
+        _mc.__origItemListEF = _mc.onEnterFrame;
+        _mc.onEnterFrame = function() {
+          this.__origItemListEF();
+          var k = 1;
+          while (k < 10) {
+            var it = this["mc_item" + k];
+            if (it != undefined && it._visible == true && it.itemPrice > 0) {
+              var np = Math.floor(it.itemPrice / 10);
+              it.itemPrice = np;
+              var info = this["mc_iteminfo" + k];
+              if (info != undefined) {
+                info.txt_price = _root.moneyCommaView(np) + " 냥";
+              }
+            }
+            k = k + 1;
+          }
+        };
+      }
+    };
+    """
+    ef = Asm()
+    ef.call_method(lambda x: x.get_var("this"), "__origItemListEF")
+    ef.push_str("k").push_int(1).op(OP_DEFINELOCAL)
+
+    # Inside loop:
+    # var it = this["mc_item" + k];
+    loop_body = Asm()
+    loop_body.push_str("it")
+    loop_body.get_var("this").push_str("mc_item").get_var("k").op(OP_ADD2).op(OP_GETMEM)
+    loop_body.op(OP_DEFINELOCAL)
+
+    # Inner body when it != undefined && it._visible == true && it.itemPrice > 0:
+    update_price = Asm()
+    # var np = Math.floor(it.itemPrice / 10);
+    update_price.push_str("np")
+    update_price.call_method(
+        lambda x: x.get_var("Math"),
+        "floor",
+        [lambda x: x.get_path("it", "itemPrice").push_int(10).op(OP_DIVIDE)],
+        pop=False,
+    )
+    update_price.op(OP_DEFINELOCAL)
+    # it.itemPrice = np;
+    update_price.set_member(lambda x: x.get_var("it"), "itemPrice", lambda x: x.get_var("np"))
+    # var info = this["mc_iteminfo" + k];
+    update_price.push_str("info")
+    update_price.get_var("this").push_str("mc_iteminfo").get_var("k").op(OP_ADD2).op(OP_GETMEM)
+    update_price.op(OP_DEFINELOCAL)
+    # if (info != undefined) { info.txt_price = _root.moneyCommaView(np) + " 냥"; }
+    set_txt = Asm()
+    set_txt.set_member(
+        lambda x: x.get_var("info"),
+        "txt_price",
+        lambda x: x.call_method(
+            lambda y: y.get_var("_root"),
+            "moneyCommaView",
+            [lambda y: y.get_var("np")],
+            pop=False,
+        ).push_str(" 냥").op(OP_ADD2),
+    )
+    update_price.if_block(
+        lambda x: x.get_var("info").push_undef().op(OP_EQUALS2).op(OP_NOT),
+        set_txt.bytes(),
+    )
+
+    chk_price = Asm()
+    chk_price.if_block(
+        lambda x: x.get_path("it", "itemPrice").push_int(0).op(OP_GREATER),
+        update_price.bytes(),
+    )
+    chk_vis = Asm()
+    chk_vis.if_block(
+        lambda x: x.get_path("it", "_visible").push_bool(True).op(OP_EQUALS2),
+        chk_price.bytes(),
+    )
+    loop_body.if_block(
+        lambda x: x.get_var("it").push_undef().op(OP_EQUALS2).op(OP_NOT),
+        chk_vis.bytes(),
+    )
+    # k = k + 1;
+    loop_body.push_str("k").get_var("k").op(OP_INC).op(OP_SETVAR)
+
+    ef.while_loop(
+        lambda x: x.get_var("k").push_int(10).op(OP_LESS2),
+        loop_body.bytes(),
+    )
+
+    wrap_ef = Asm()
+    wrap_ef.set_member(lambda x: x.get_var("_mc"), "__origItemListEF", lambda x: x.get_path("_mc", "onEnterFrame"))
+    wrap_ef.get_var("_mc").push_str("onEnterFrame").def_func("", [], ef.bytes()).op(OP_SETMEM)
+
+    chk_notnull = Asm()
+    chk_notnull.if_block(
+        lambda x: x.get_path("_mc", "onEnterFrame").push_null().op(OP_EQUALS2).op(OP_NOT),
+        wrap_ef.bytes(),
+    )
+    chk_ef = Asm()
+    chk_ef.if_block(
+        lambda x: x.get_path("_mc", "onEnterFrame").push_undef().op(OP_EQUALS2).op(OP_NOT),
+        chk_notnull.bytes(),
+    )
+
+    a = Asm()
+    a.call_method(
+        lambda x: x.get_var("_root"),
+        "__origItemListSet",
+        [
+            lambda x: x.get_var("_mc"),
+            lambda x: x.get_var("_catNum"),
+            lambda x: x.get_var("_pageNum"),
+            lambda x: x.get_var("_state"),
+        ],
+    )
+    a.if_block(
+        lambda x: x.get_var("_mc").push_undef().op(OP_EQUALS2).op(OP_NOT),
+        chk_ef.bytes(),
+    )
+    return a.bytes()
+
+
 def build_draw_state_body() -> bytes:
     a = Asm()
     a.call_method(lambda x: x.get_var("this"), "clear")
@@ -566,6 +701,16 @@ def build_patch_doaction() -> bytes:
     emit_wrap_func(a, "itemUsedCheck", "__origItemUsedCheck", "__isPermWrap", [], build_item_used_check_wrapper_body())
     # Immediately upgrade any already-owned items to permanent (999)
     a.call_method(lambda x: x.get_var("_root"), "__keepHanbangItemsPermanent")
+
+    # 1.5) 1/10 Item Shop prices (remove one zero from all item prices & labels)
+    emit_wrap_func(
+        a,
+        "itemListSet",
+        "__origItemListSet",
+        "__isDiscountWrap",
+        ["_mc", "_catNum", "_pageNum", "_state"],
+        build_item_list_set_wrapper_body(),
+    )
 
     # 2) In-house Item Shop popupEnd wrapper + openShopFromMyRoom
     emit_wrap_func(a, "popupEnd", "__origPopupEnd", "__isRoomShopWrapper", ["_type"], build_popup_end_wrapper_body())
