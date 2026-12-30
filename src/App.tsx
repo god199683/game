@@ -14,8 +14,9 @@ import {
   getOrCreateSyncCode,
   restoreSharedObjectsFromCloud,
 } from './lib/supabase';
+import { SpecialShop } from './components/SpecialShop';
 
-type ActiveSwf = 'game' | 'shop';
+type ActiveTab = 'game' | 'shop';
 
 interface RufflePlayerElement extends HTMLElement {
   load: (options: string | { url: string; allowScriptAccess?: boolean }) => Promise<void>;
@@ -33,34 +34,16 @@ declare global {
   }
 }
 
-const SWF_META: Record<
-  ActiveSwf,
-  {
-    title: string;
-    url: string;
-    width: number;
-    height: number;
-    badge: string;
-  }
-> = {
-  game: {
-    title: '펀콘공장 본게임 (저장가능버전 v1.1)',
-    url: './swf/funcorn_v1.1.swf',
-    width: 730,
-    height: 520,
-    badge: '730×520 · 24fps',
-  },
-  shop: {
-    title: '펀콘공장 특수 상점 (v1.0)',
-    url: './swf/funcorn_shop_v1.0.swf',
-    width: 1000,
-    height: 800,
-    badge: '1000×800 · 아이템 상점',
-  },
+const GAME_SWF = {
+  title: '펀콘공장 본게임 (저장가능버전 v1.1)',
+  url: './swf/funcorn_v1.1.swf',
+  width: 730,
+  height: 520,
+  badge: '730×520 · 24fps',
 };
 
 export const App: React.FC = () => {
-  const [activeSwf, setActiveSwf] = useState<ActiveSwf>('game');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('game');
   const [reloadNonce, setReloadNonce] = useState(1);
   const [syncCode, setSyncCodeState] = useState(() => getOrCreateSyncCode());
   const [restoreInput, setRestoreInput] = useState('');
@@ -72,9 +55,9 @@ export const App: React.FC = () => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<RufflePlayerElement | null>(null);
 
-  const meta = SWF_META[activeSwf];
-
   useEffect(() => {
+    if (activeTab !== 'game') return;
+
     const container = stageRef.current;
     if (!container) return;
 
@@ -100,7 +83,7 @@ export const App: React.FC = () => {
 
       player
         .load({
-          url: meta.url,
+          url: GAME_SWF.url,
           allowScriptAccess: true,
         })
         .catch((err) => {
@@ -125,7 +108,7 @@ export const App: React.FC = () => {
       playerRef.current = null;
       if (container) container.innerHTML = '';
     };
-  }, [activeSwf, reloadNonce, meta.url]);
+  }, [activeTab, reloadNonce]);
 
   const handleFullscreen = () => {
     const player = playerRef.current;
@@ -174,16 +157,16 @@ export const App: React.FC = () => {
 
           <div className="mode-tabs">
             <button
-              className={`btn-fun ${activeSwf === 'game' ? 'btn-gold' : 'btn-white'}`}
-              onClick={() => setActiveSwf('game')}
+              className={`btn-fun ${activeTab === 'game' ? 'btn-gold' : 'btn-white'}`}
+              onClick={() => setActiveTab('game')}
             >
               <Sparkles size={15} /> 본게임 (저장가능 v1.1)
             </button>
             <button
-              className={`btn-fun ${activeSwf === 'shop' ? 'btn-pink' : 'btn-white'}`}
-              onClick={() => setActiveSwf('shop')}
+              className={`btn-fun ${activeTab === 'shop' ? 'btn-pink' : 'btn-white'}`}
+              onClick={() => setActiveTab('shop')}
             >
-              <ShoppingBag size={15} /> 특수 아이템 상점 (v1.0)
+              <ShoppingBag size={15} /> 특수 아이템 상점
             </button>
           </div>
 
@@ -195,20 +178,24 @@ export const App: React.FC = () => {
             >
               <CloudUpload size={15} /> 세이브 ({syncCode})
             </button>
-            <button
-              className="btn-fun btn-white"
-              onClick={() => setReloadNonce((n) => n + 1)}
-              title="플레이어 다시 불러오기"
-            >
-              <RefreshCw size={15} />
-            </button>
-            <button
-              className="btn-fun btn-white"
-              onClick={handleFullscreen}
-              title="전체화면"
-            >
-              <Maximize2 size={15} />
-            </button>
+            {activeTab === 'game' && (
+              <>
+                <button
+                  className="btn-fun btn-white"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  title="플레이어 다시 불러오기"
+                >
+                  <RefreshCw size={15} />
+                </button>
+                <button
+                  className="btn-fun btn-white"
+                  onClick={handleFullscreen}
+                  title="전체화면"
+                >
+                  <Maximize2 size={15} />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -217,7 +204,7 @@ export const App: React.FC = () => {
           <div className="cloud-panel">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ fontSize: 12.5, fontWeight: 800 }}>
-                💾 본게임(v1.1)과 상점(v1.0)은 같은 세이브(<code>FunittoFlash_Funcorn</code>)를 자동으로 공유합니다.
+                💾 본게임(v1.1)과 특수 아이템 상점은 같은 세이브(<code>FunittoFlash_Funcorn</code>)를 자동으로 공유합니다.
                 내 클라우드 코드: <b style={{ color: '#2563eb' }}>{syncCode}</b>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -246,30 +233,39 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Exact Aspect-Ratio SWF Stage */}
-        <div className="swf-frame-wrap">
-          <div
-            className="swf-stage-box"
-            style={{
-              aspectRatio: `${meta.width} / ${meta.height}`,
-              maxWidth:
-                activeSwf === 'game'
-                  ? 'min(920px, calc((100vh - 155px) * 730 / 520))'
-                  : 'min(920px, calc((100vh - 155px) * 1000 / 800))',
-            }}
-          >
-            {loadError && <div className="swf-error">{loadError}</div>}
-            <div ref={stageRef} className="swf-mount" />
+        {/* Main Content: Game Stage OR Redesigned Special Shop */}
+        {activeTab === 'game' ? (
+          <div className="swf-frame-wrap">
+            <div
+              className="swf-stage-box"
+              style={{
+                aspectRatio: `${GAME_SWF.width} / ${GAME_SWF.height}`,
+                maxWidth: 'min(920px, calc((100vh - 155px) * 730 / 520))',
+              }}
+            >
+              {loadError && <div className="swf-error">{loadError}</div>}
+              <div ref={stageRef} className="swf-mount" />
+            </div>
           </div>
-        </div>
+        ) : (
+          <SpecialShop onGoToGame={() => setActiveTab('game')} />
+        )}
 
         {/* Footer Info Bar */}
         <div className="swf-footer">
           <span>
-            현재 실행 중: <b>{meta.title}</b> ({meta.badge})
+            {activeTab === 'game' ? (
+              <>
+                현재 실행 중: <b>{GAME_SWF.title}</b> ({GAME_SWF.badge})
+              </>
+            ) : (
+              <>
+                현재 화면: <b>특수 아이템 상점</b> (원가 1/10 · fun 결제)
+              </>
+            )}
           </span>
           <span>
-            💡 <b>본게임(v1.1)</b>에서 번 <b>fun</b>으로 <b>특수 아이템 상점(v1.0)</b> 탭에서 아이템을 구매하면 세이브가 즉시 연동됩니다.
+            💡 FUNSHOP 도우미 구인에서 <b>무료 도우미(초급 이하)</b>와 <b>주문·배달 도우미</b>를 바로 선택할 수 있습니다.
           </span>
         </div>
       </div>
