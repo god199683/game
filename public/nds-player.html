@@ -235,9 +235,12 @@
             window.EJS_defaultOptions = {
               'save-state-location': 'browser',
               'ff-ratio': '2.0',
+              'lockMouse': 'disabled',
+              'desmume_pointer_mouse': 'enabled',
               'desmume_pointer_type': 'touch',
               'desmume_screens_layout': 'top/bottom',
               'melonds_touch_mode': 'Touch',
+              'melonds_screen_layout': 'Top/Bottom',
             };
             window.EJS_ready = function () {
               hideStatus();
@@ -246,6 +249,22 @@
             window.EJS_onGameStart = function () {
               gameStarted = true;
               hideStatus();
+              // Disable pointer lock so direct mouse clicks / taps map straight to the DS touchscreen
+              try {
+                if (window.EJS_emulator) {
+                  window.EJS_emulator.enableMouseLock = false;
+                  if (typeof window.EJS_emulator.changeSettingOption === 'function') {
+                    window.EJS_emulator.changeSettingOption('lockMouse', 'disabled');
+                  }
+                  if (window.EJS_emulator.gameManager && typeof window.EJS_emulator.gameManager.setVariable === 'function') {
+                    window.EJS_emulator.gameManager.setVariable('desmume_pointer_mouse', 'enabled');
+                    window.EJS_emulator.gameManager.setVariable('desmume_pointer_type', 'touch');
+                    window.EJS_emulator.gameManager.setVariable('melonds_touch_mode', 'Touch');
+                  }
+                }
+              } catch (e) {
+                // ignore
+              }
               if (pendingSpeed === 2) {
                 setTimeout(function () {
                   applySpeed(2);
