@@ -62,13 +62,13 @@ export const BANJEOM_EDITIONS: {
     id: 'normal',
     label: '일반',
     desc: '원작 밸런스 그대로 즐기는 기본 모드',
-    url: './swf/banjeom_v1.5.swf?v=20261231s',
+    url: './swf/banjeom_v1.5.swf?v=20261231t',
   },
   {
     id: 'easy',
     label: 'Easy',
     desc: '여유롭게 중식당을 경영하는 이지 모드',
-    url: './swf/banjeom_easy_v1.5.swf?v=20261231s',
+    url: './swf/banjeom_easy_v1.5.swf?v=20261231t',
   },
 ];
 

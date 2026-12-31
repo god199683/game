@@ -9,7 +9,9 @@ Patch King of Banjeom (반점의 제왕) SWFs (normal & Easy):
      - Wraps loadDataPZ(pz) on Frame 1 so custom_restaurant_name cleanly overrides restaurantname
        before pz.onLoad(true) runs (working for both brand-new games and existing saves).
   3) Keyboard shortcuts on Frame 14 (GameMain) for cooking & packing into the delivery bag:
-     - A (65): Cook next ordered dish (clicks first visible food in OrderBookView_mc).
+     - A (65): Cook next ordered dish whose remaining uncooked count in OrderBookModel is > 0
+       (iterates OrderListItem0..7 and Food0..3 using order.getFoodCount(j) > 0, so it moves cleanly
+       from Food0 -> Food1 -> ... -> next order and never over-cooks already-queued dishes).
      - S (83): Put 1 completed dish into selected runner's iron delivery bag (Completion_mc).
      - D (68): Put all completed dishes into selected runner's iron delivery bag until empty or full.
 
@@ -330,15 +332,38 @@ def build_f14_patch() -> bytes:
 
     # --- 3) Keyboard shortcuts: A (65) = Cook next ordered dish, S (83) = Pack 1, D (68) = Pack all ---
     # 3a) _root.__banjeomCookNext()
+    # Uses OrderBookModel (ob.m_model / gGame.m_orderBookModel) to check order.getFoodCount(j) > 0
+    # so pressing A advances through every remaining dish in order 0, then order 1, etc., and
+    # does nothing once all ordered dishes are already cooking/cooked.
     cook_fn = Asm()
     cook_fn.push_str("ob").get_path("_root", "OrderBookView_mc").op(OP_DEFINELOCAL)
     cook_ret_undef = Asm()
     cook_ret_undef.push_undef().op(OP_RETURN)
     cook_fn.if_block(lambda x: x.get_var("ob").push_undef().op(OP_EQUALS2), cook_ret_undef.bytes())
 
+    # var model = ob.m_model; if (model == undefined) model = _root.gGame.m_orderBookModel;
+    cook_fn.push_str("model").get_path("ob", "m_model").op(OP_DEFINELOCAL)
+    fallback_model = Asm()
+    fallback_model.push_str("model").get_path("_root", "gGame", "m_orderBookModel").op(OP_SETVAR)
+    cook_fn.if_block(lambda x: x.get_var("model").push_undef().op(OP_EQUALS2), fallback_model.bytes())
+    cook_fn.if_block(lambda x: x.get_var("model").push_undef().op(OP_EQUALS2), cook_ret_undef.bytes())
+
+    # var list = model.getList(); if (list == undefined) list = model.m_listOrder;
+    cook_fn.push_str("list").call_method(lambda x: x.get_var("model"), "getList", pop=False).op(OP_DEFINELOCAL)
+    fallback_list = Asm()
+    fallback_list.push_str("list").get_path("model", "m_listOrder").op(OP_SETVAR)
+    cook_fn.if_block(lambda x: x.get_var("list").push_undef().op(OP_EQUALS2), fallback_list.bytes())
+    cook_fn.if_block(lambda x: x.get_var("list").push_undef().op(OP_EQUALS2), cook_ret_undef.bytes())
+
+    # var len = list.length; if (len > 8) len = 8;
+    cook_fn.push_str("len").get_path("list", "length").op(OP_DEFINELOCAL)
+    clamp_len = Asm()
+    clamp_len.push_str("len").push_int(8).op(OP_SETVAR)
+    cook_fn.if_block(lambda x: x.get_var("len").push_int(8).op(OP_GREATER), clamp_len.bytes())
+
     cook_fn.push_str("i").push_int(0).op(OP_DEFINELOCAL)
 
-    # Inner food loop (j = 0..3)
+    # Inner click action when order.getFoodCount(j) > 0 and f._visible == true
     call_f_rel = Asm()
     call_f_rel.call_method(lambda x: x.get_var("f"), "onRelease")
     call_f_rel.push_undef().op(OP_RETURN)
@@ -363,19 +388,35 @@ def build_f14_patch() -> bytes:
         f_vis_body.bytes(),
     )
 
-    j_loop_body = Asm()
-    j_loop_body.push_str("f")
-    j_loop_body.get_var("item").push_str("Food").get_var("j").op(OP_ADD2).op(OP_GETMEM)
-    j_loop_body.op(OP_DEFINELOCAL)
-    j_loop_body.if_block(
+    need_cook_body = Asm()
+    need_cook_body.push_str("f")
+    need_cook_body.get_var("item").push_str("Food").get_var("j").op(OP_ADD2).op(OP_GETMEM)
+    need_cook_body.op(OP_DEFINELOCAL)
+    need_cook_body.if_block(
         lambda x: x.get_var("f").push_undef().op(OP_EQUALS2).op(OP_NOT),
         f_exists_body.bytes(),
+    )
+
+    # Check order.getFoodCount(j) > 0 BEFORE clicking Food[j]
+    j_loop_body = Asm()
+    j_loop_body.push_str("rem")
+    j_loop_body.call_method(lambda x: x.get_var("order"), "getFoodCount", [lambda x: x.get_var("j")], pop=False)
+    j_loop_body.op(OP_DEFINELOCAL)
+    j_loop_body.if_block(
+        lambda x: x.get_var("rem").push_int(0).op(OP_GREATER),
+        need_cook_body.bytes(),
     )
     j_loop_body.push_str("j").get_var("j").op(OP_INC).op(OP_SETVAR)
 
     item_vis_body = Asm()
+    item_vis_body.push_str("fcnt")
+    item_vis_body.call_method(lambda x: x.get_var("order"), "getFoodTypeCount", pop=False)
+    item_vis_body.op(OP_DEFINELOCAL)
+    clamp_fcnt = Asm()
+    clamp_fcnt.push_str("fcnt").push_int(4).op(OP_SETVAR)
+    item_vis_body.if_block(lambda x: x.get_var("fcnt").push_int(4).op(OP_GREATER), clamp_fcnt.bytes())
     item_vis_body.push_str("j").push_int(0).op(OP_DEFINELOCAL)
-    item_vis_body.while_loop(lambda x: x.get_var("j").push_int(4).op(OP_LESS2), j_loop_body.bytes())
+    item_vis_body.while_loop(lambda x: x.get_var("j").get_var("fcnt").op(OP_LESS2), j_loop_body.bytes())
 
     item_exists_body = Asm()
     item_exists_body.if_block(
@@ -383,17 +424,26 @@ def build_f14_patch() -> bytes:
         item_vis_body.bytes(),
     )
 
-    i_loop_body = Asm()
-    i_loop_body.push_str("item")
-    i_loop_body.get_var("ob").push_str("OrderListItem").get_var("i").op(OP_ADD2).op(OP_GETMEM)
-    i_loop_body.op(OP_DEFINELOCAL)
-    i_loop_body.if_block(
+    order_exists_body = Asm()
+    order_exists_body.push_str("item")
+    order_exists_body.get_var("ob").push_str("OrderListItem").get_var("i").op(OP_ADD2).op(OP_GETMEM)
+    order_exists_body.op(OP_DEFINELOCAL)
+    order_exists_body.if_block(
         lambda x: x.get_var("item").push_undef().op(OP_EQUALS2).op(OP_NOT),
         item_exists_body.bytes(),
     )
+
+    i_loop_body = Asm()
+    i_loop_body.push_str("order")
+    i_loop_body.get_var("list").get_var("i").op(OP_GETMEM)
+    i_loop_body.op(OP_DEFINELOCAL)
+    i_loop_body.if_block(
+        lambda x: x.get_var("order").push_undef().op(OP_EQUALS2).op(OP_NOT),
+        order_exists_body.bytes(),
+    )
     i_loop_body.push_str("i").get_var("i").op(OP_INC).op(OP_SETVAR)
 
-    cook_fn.while_loop(lambda x: x.get_var("i").push_int(8).op(OP_LESS2), i_loop_body.bytes())
+    cook_fn.while_loop(lambda x: x.get_var("i").get_var("len").op(OP_LESS2), i_loop_body.bytes())
     a.get_var("_root").push_str("__banjeomCookNext").def_func("", [], cook_fn.bytes()).op(OP_SETMEM)
 
     # 3b) _root.__banjeomPackOne() -> returns true if a dish moved from Completion_mc into IronBag
