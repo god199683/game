@@ -4,6 +4,7 @@ export interface GbaRomMeta {
   id: string;
   gameId: number;
   name: string;
+  saveKey?: string;
   fileName: string;
   size: number;
   addedAt: number;
@@ -79,6 +80,7 @@ export async function listGbaRoms(): Promise<GbaRomMeta[]> {
           id: rec.id,
           gameId: rec.gameId,
           name: rec.name,
+          saveKey: rec.saveKey ?? rec.name,
           fileName: rec.fileName,
           size: rec.size,
           addedAt: rec.addedAt,
@@ -113,6 +115,7 @@ export async function saveGbaRom(file: File): Promise<GbaRomMeta> {
     id,
     gameId,
     name,
+    saveKey: name,
     fileName: file.name,
     size: buffer.byteLength,
     addedAt: now,
@@ -174,6 +177,55 @@ export async function deleteGbaRom(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('GBA 롬 삭제 실패'));
     });
+  } finally {
+    db.close();
+  }
+}
+
+export async function renameGbaRom(id: string, nextNameRaw: string): Promise<GbaRomMeta> {
+  const cleanName = nextNameRaw.trim().slice(0, 48);
+  if (!cleanName) {
+    throw new Error('변경할 이름을 입력해 주세요.');
+  }
+
+  const db = await openDb();
+  try {
+    const rec = await new Promise<GbaRomRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(id);
+      req.onsuccess = () => resolve(req.result as GbaRomRecord | undefined);
+      req.onerror = () => reject(req.error || new Error('GBA 롬을 불러올 수 없습니다.'));
+    });
+
+    if (!rec) {
+      throw new Error('대상 GBA 롬을 보관함에서 찾을 수 없습니다.');
+    }
+
+    // Keep original saveKey so existing EmulatorJS SRAM / save states stay linked!
+    const updated: GbaRomRecord = {
+      ...rec,
+      saveKey: rec.saveKey ?? rec.name,
+      name: cleanName,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(updated);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('GBA 롬 이름 저장 실패'));
+    });
+
+    return {
+      id: updated.id,
+      gameId: updated.gameId,
+      name: updated.name,
+      saveKey: updated.saveKey,
+      fileName: updated.fileName,
+      size: updated.size,
+      addedAt: updated.addedAt,
+      lastPlayedAt: updated.lastPlayedAt ?? null,
+      patchName: updated.patchName ?? null,
+    };
   } finally {
     db.close();
   }

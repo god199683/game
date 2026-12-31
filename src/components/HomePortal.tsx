@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   FolderPlus,
@@ -7,6 +8,7 @@ import {
   HardDrive,
   Languages,
   Layers,
+  Pencil,
   Pickaxe,
   Play,
   RotateCcw,
@@ -16,6 +18,7 @@ import {
   Trash2,
   Upload,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import { numField, readFuncornSol, readPlayerNickname } from '../lib/sol';
 import { GameSaveScope } from '../lib/supabase';
@@ -117,6 +120,7 @@ interface HomePortalProps {
   onDeleteGbaRom: (romId: string) => void;
   onApplyGbaPatch: (romId: string, patchFile: File) => void;
   onRemoveGbaPatch: (romId: string) => void;
+  onRenameGbaRom: (romId: string, nextName: string) => void;
   ndsRoms: NdsRomMeta[];
   ndsBusy: boolean;
   ndsNotice: { type: 'ok' | 'err'; text: string } | null;
@@ -125,6 +129,7 @@ interface HomePortalProps {
   onDeleteNdsRom: (romId: string) => void;
   onApplyNdsPatch: (romId: string, patchFile: File) => void;
   onRemoveNdsPatch: (romId: string) => void;
+  onRenameNdsRom: (romId: string, nextName: string) => void;
 }
 
 function hasSharedObjectSave(soName: string): boolean {
@@ -163,6 +168,7 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   onDeleteGbaRom,
   onApplyGbaPatch,
   onRemoveGbaPatch,
+  onRenameGbaRom,
   ndsRoms,
   ndsBusy,
   ndsNotice,
@@ -171,6 +177,7 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   onDeleteNdsRom,
   onApplyNdsPatch,
   onRemoveNdsPatch,
+  onRenameNdsRom,
 }) => {
   void saveVersion;
   const funcornSol = readFuncornSol();
@@ -208,6 +215,30 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   const ndsFileInputRef = useRef<HTMLInputElement | null>(null);
   const ndsPatchInputRef = useRef<HTMLInputElement | null>(null);
   const [ndsPatchTargetRomId, setNdsPatchTargetRomId] = useState<string | null>(null);
+  const [editingRom, setEditingRom] = useState<{ kind: 'gba' | 'nds'; id: string } | null>(null);
+  const [editingName, setEditingName] = useState('');
+
+  const startRenameRom = (kind: 'gba' | 'nds', id: string, currentName: string) => {
+    setEditingRom({ kind, id });
+    setEditingName(currentName);
+  };
+
+  const cancelRenameRom = () => {
+    setEditingRom(null);
+    setEditingName('');
+  };
+
+  const commitRenameRom = (kind: 'gba' | 'nds', id: string) => {
+    const trimmed = editingName.trim();
+    if (!trimmed) return;
+    if (kind === 'gba') {
+      onRenameGbaRom(id, trimmed);
+    } else {
+      onRenameNdsRom(id, trimmed);
+    }
+    setEditingRom(null);
+    setEditingName('');
+  };
 
   const toggleGroup = (group: 'funitto' | 'hangame' | 'gba' | 'nds') => {
     setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
@@ -717,9 +748,53 @@ export const HomePortal: React.FC<HomePortalProps> = ({
                     </div>
                     <div className="banner-meta">
                       <span className="banner-tag tag-gba">GBA · 로컬 보관</span>
-                      <h3 className="banner-title gba-rom-title" title={rom.name}>
-                        {rom.name}
-                      </h3>
+                      {editingRom?.kind === 'gba' && editingRom.id === rom.id ? (
+                        <form
+                          className="rom-rename-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            commitRenameRom('gba', rom.id);
+                          }}
+                        >
+                          <input
+                            className="rom-rename-input"
+                            value={editingName}
+                            onChange={(e) => setEditingName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') cancelRenameRom();
+                            }}
+                            maxLength={48}
+                            autoFocus
+                            aria-label="GBA 롬 이름 입력"
+                          />
+                          <button type="submit" className="rom-rename-action is-save" title="이름 저장">
+                            <Check size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="rom-rename-action is-cancel"
+                            onClick={cancelRenameRom}
+                            title="취소"
+                          >
+                            <X size={13} />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="rom-title-row">
+                          <h3 className="banner-title gba-rom-title" title={rom.name}>
+                            {rom.name}
+                          </h3>
+                          <button
+                            type="button"
+                            className="rom-edit-btn"
+                            onClick={() => startRenameRom('gba', rom.id, rom.name)}
+                            title="게임 이름 변경"
+                            aria-label={`${rom.name} 이름 변경`}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        </div>
+                      )}
                       <div className="banner-eng">{formatRomSize(rom.size)} · mGBA</div>
                     </div>
                   </div>
@@ -918,9 +993,53 @@ export const HomePortal: React.FC<HomePortalProps> = ({
                     </div>
                     <div className="banner-meta">
                       <span className="banner-tag tag-nds">NDS · 로컬 보관</span>
-                      <h3 className="banner-title gba-rom-title" title={rom.name}>
-                        {rom.name}
-                      </h3>
+                      {editingRom?.kind === 'nds' && editingRom.id === rom.id ? (
+                        <form
+                          className="rom-rename-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            commitRenameRom('nds', rom.id);
+                          }}
+                        >
+                          <input
+                            className="rom-rename-input"
+                            value={editingName}
+                            onChange={(e) => setEditingName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') cancelRenameRom();
+                            }}
+                            maxLength={48}
+                            autoFocus
+                            aria-label="NDS 롬 이름 입력"
+                          />
+                          <button type="submit" className="rom-rename-action is-save" title="이름 저장">
+                            <Check size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="rom-rename-action is-cancel"
+                            onClick={cancelRenameRom}
+                            title="취소"
+                          >
+                            <X size={13} />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="rom-title-row">
+                          <h3 className="banner-title gba-rom-title" title={rom.name}>
+                            {rom.name}
+                          </h3>
+                          <button
+                            type="button"
+                            className="rom-edit-btn"
+                            onClick={() => startRenameRom('nds', rom.id, rom.name)}
+                            title="게임 이름 변경"
+                            aria-label={`${rom.name} 이름 변경`}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        </div>
+                      )}
                       <div className="banner-eng">{formatRomSize(rom.size)} · DeSmuME / melonDS</div>
                     </div>
                   </div>

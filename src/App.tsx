@@ -20,6 +20,7 @@ import {
   deleteGbaRom,
   listGbaRoms,
   removePatchFromGbaRom,
+  renameGbaRom,
   saveGbaRom,
   touchGbaRomLastPlayed,
 } from './lib/gbaStorage';
@@ -29,6 +30,7 @@ import {
   deleteNdsRom,
   listNdsRoms,
   removePatchFromNdsRom,
+  renameNdsRom,
   saveNdsRom,
   touchNdsRomLastPlayed,
 } from './lib/ndsStorage';
@@ -684,6 +686,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRenameGbaRom = async (romId: string, nextName: string) => {
+    setGbaNotice(null);
+    try {
+      const updatedRom = await renameGbaRom(romId, nextName);
+      const updatedList = await listGbaRoms();
+      setGbaRoms(updatedList);
+      setGbaNotice({
+        type: 'ok',
+        text: `이름을 '${updatedRom.name}'(으)로 변경했습니다. (기존 세이브 그대로 유지)`,
+      });
+    } catch (err) {
+      setGbaNotice({
+        type: 'err',
+        text: `이름 변경 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
   const handleAddNdsFiles = async (files: FileList | File[], autoLaunch = false) => {
     const fileArr = Array.from(files);
     if (fileArr.length === 0) return;
@@ -817,6 +837,24 @@ export const App: React.FC = () => {
       });
     } finally {
       setNdsBusy(false);
+    }
+  };
+
+  const handleRenameNdsRom = async (romId: string, nextName: string) => {
+    setNdsNotice(null);
+    try {
+      const updatedRom = await renameNdsRom(romId, nextName);
+      const updatedList = await listNdsRoms();
+      setNdsRoms(updatedList);
+      setNdsNotice({
+        type: 'ok',
+        text: `이름을 '${updatedRom.name}'(으)로 변경했습니다. (기존 세이브 그대로 유지)`,
+      });
+    } catch (err) {
+      setNdsNotice({
+        type: 'err',
+        text: `이름 변경 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   };
 
@@ -1370,6 +1408,7 @@ export const App: React.FC = () => {
             onDeleteGbaRom={handleDeleteGbaRom}
             onApplyGbaPatch={handleApplyGbaPatch}
             onRemoveGbaPatch={handleRemoveGbaPatch}
+            onRenameGbaRom={handleRenameGbaRom}
             ndsRoms={ndsRoms}
             ndsBusy={ndsBusy}
             ndsNotice={ndsNotice}
@@ -1378,6 +1417,7 @@ export const App: React.FC = () => {
             onDeleteNdsRom={handleDeleteNdsRom}
             onApplyNdsPatch={handleApplyNdsPatch}
             onRemoveNdsPatch={handleRemoveNdsPatch}
+            onRenameNdsRom={handleRenameNdsRom}
           />
         ) : activeView === 'funcorn_shop' ? (
           <SpecialShop onGoToGame={handleLaunchFuncorn} />
