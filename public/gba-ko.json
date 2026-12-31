@@ -198,5 +198,9 @@
   "down arrow": "↓ 방향키",
   "left arrow": "← 방향키",
   "right arrow": "→ 방향키",
-  "enter": "Enter"
+  "enter": "Enter",
+  "Take Screenshot": "스크린샷 저장",
+  "Start Screen Recording": "화면 녹화 시작",
+  "Stop Screen Recording": "화면 녹화 중지",
+  "Core (재시작 필요)": "코어 선택 (재시작 필요)"
 }

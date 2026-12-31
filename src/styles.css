@@ -119,6 +119,7 @@ body,
 .btn-red { background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%); color: #ffffff; border-color: #b91c1c; }
 .btn-purple { background: linear-gradient(180deg, #8b5cf6 0%, #7c3aed 100%); color: #ffffff; border-color: #6d28d9; }
 .btn-indigo { background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%); color: #ffffff; border-color: #4338ca; }
+.btn-teal { background: linear-gradient(180deg, #14b8a6 0%, #0d9488 100%); color: #ffffff; border-color: #0f766e; }
 .btn-white { background: #ffffff; color: #1e293b; border-color: #cbd5e1; }
 
 .funitto-topbar .btn-white {
@@ -899,6 +900,12 @@ body,
   color: #3730a3;
 }
 
+.hero-stat-pill.pill-nds {
+  background: #ccfbf1;
+  border-color: #99f6e4;
+  color: #115e59;
+}
+
 /* Publisher Groups */
 .arcade-group {
   display: flex;
@@ -973,6 +980,10 @@ body,
 
 .group-dot.dot-gba {
   background: linear-gradient(135deg, #6366f1 0%, #2563eb 100%);
+}
+
+.group-dot.dot-nds {
+  background: linear-gradient(135deg, #14b8a6 0%, #0284c7 100%);
 }
 
 .arcade-group-title {
@@ -1072,6 +1083,16 @@ body,
   color: #1e3a8a;
 }
 
+.banner-nds {
+  background: linear-gradient(135deg, #f0fdfa 0%, #ccfbf1 100%);
+  color: #134e4a;
+}
+
+.banner-nds-add {
+  background: linear-gradient(135deg, #ecfeff 0%, #ccfbf1 100%);
+  color: #155e75;
+}
+
 .banner-emoji-wrap {
   width: 52px;
   height: 52px;
@@ -1128,6 +1149,33 @@ body,
   color: #3730a3;
   background: #eef2ff;
   border-color: #c7d2fe;
+}
+
+.banner-tag.tag-nds {
+  background: rgba(13, 148, 136, 0.14);
+  color: #0f766e;
+}
+
+.feat-pill.pill-nds-feat {
+  color: #115e59;
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+.nds-drop-card.is-dragging {
+  border-color: #0d9488;
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.18);
+}
+
+.nds-drop-zone {
+  border-color: #2dd4bf;
+  background: #f0fdfa;
+  color: #115e59;
+}
+
+.nds-drop-zone:hover {
+  background: #ccfbf1;
+  border-color: #0d9488;
 }
 
 .gba-group-body {

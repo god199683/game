@@ -8,6 +8,7 @@ import {
   Home,
   Maximize2,
   RefreshCw,
+  RotateCw,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -22,6 +23,15 @@ import {
   saveGbaRom,
   touchGbaRomLastPlayed,
 } from './lib/gbaStorage';
+import {
+  NdsRomMeta,
+  applyPatchToNdsRom,
+  deleteNdsRom,
+  listNdsRoms,
+  removePatchFromNdsRom,
+  saveNdsRom,
+  touchNdsRomLastPlayed,
+} from './lib/ndsStorage';
 import {
   GameSaveScope,
   backupSharedObjectsToCloud,
@@ -55,7 +65,11 @@ type ActiveView =
   | 'hanbang'
   | 'banjeom'
   | 'digboy'
-  | 'gba';
+  | 'gba'
+  | 'nds';
+
+type NdsCore = 'desmume2015' | 'melonds';
+type NdsRotation = 0 | 1 | 3;
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
@@ -104,6 +118,13 @@ export const App: React.FC = () => {
   const [gbaSpeed, setGbaSpeed] = useState<1 | 2>(1);
   const [gbaBusy, setGbaBusy] = useState(false);
   const [gbaNotice, setGbaNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [ndsRoms, setNdsRoms] = useState<NdsRomMeta[]>([]);
+  const [activeNdsRomId, setActiveNdsRomId] = useState<string | null>(null);
+  const [ndsCore, setNdsCore] = useState<NdsCore>('desmume2015');
+  const [ndsRotation, setNdsRotation] = useState<NdsRotation>(0);
+  const [ndsSpeed, setNdsSpeed] = useState<1 | 2>(1);
+  const [ndsBusy, setNdsBusy] = useState(false);
+  const [ndsNotice, setNdsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(1);
 
   // Completely isolated cloud sync codes per game
@@ -135,6 +156,9 @@ export const App: React.FC = () => {
   const gbaIframeRef = useRef<HTMLIFrameElement | null>(null);
   const gbaStageBoxRef = useRef<HTMLDivElement | null>(null);
   const gbaQuickAddInputRef = useRef<HTMLInputElement | null>(null);
+  const ndsIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const ndsStageBoxRef = useRef<HTMLDivElement | null>(null);
+  const ndsQuickAddInputRef = useRef<HTMLInputElement | null>(null);
 
   const isSwfView =
     activeView === 'funcorn' ||
@@ -146,16 +170,29 @@ export const App: React.FC = () => {
   const isBanjeomView = activeView === 'banjeom';
   const isDigboyView = activeView === 'digboy';
   const isGbaView = activeView === 'gba';
+  const isNdsView = activeView === 'nds';
 
   const activeGbaRom = useMemo(
     () => gbaRoms.find((r) => r.id === activeGbaRomId) || gbaRoms[0] || null,
     [gbaRoms, activeGbaRomId],
   );
 
+  const activeNdsRom = useMemo(
+    () => ndsRoms.find((r) => r.id === activeNdsRomId) || ndsRoms[0] || null,
+    [ndsRoms, activeNdsRomId],
+  );
+
   useEffect(() => {
     listGbaRoms()
       .then((list) => {
         setGbaRoms(list);
+      })
+      .catch(() => {
+        // ignore if IndexedDB is unavailable
+      });
+    listNdsRoms()
+      .then((list) => {
+        setNdsRoms(list);
       })
       .catch(() => {
         // ignore if IndexedDB is unavailable
@@ -329,6 +366,14 @@ export const App: React.FC = () => {
       gbaStageBoxRef.current?.requestFullscreen?.().catch(() => {});
       return;
     }
+    if (isNdsView) {
+      ndsIframeRef.current?.contentWindow?.postMessage(
+        { type: 'nds:fullscreen' },
+        window.location.origin,
+      );
+      ndsStageBoxRef.current?.requestFullscreen?.().catch(() => {});
+      return;
+    }
     const player = playerRef.current;
     if (player?.enterFullscreen) {
       player.enterFullscreen();
@@ -343,6 +388,15 @@ export const App: React.FC = () => {
       setGbaSpeed(next);
       gbaIframeRef.current?.contentWindow?.postMessage(
         { type: 'gba:set-speed', speed: next },
+        window.location.origin,
+      );
+      return;
+    }
+    if (isNdsView) {
+      const next: 1 | 2 = ndsSpeed === 1 ? 2 : 1;
+      setNdsSpeed(next);
+      ndsIframeRef.current?.contentWindow?.postMessage(
+        { type: 'nds:set-speed', speed: next },
         window.location.origin,
       );
       return;
@@ -630,6 +684,146 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleAddNdsFiles = async (files: FileList | File[], autoLaunch = false) => {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    setNdsBusy(true);
+    setNdsNotice(null);
+    let lastAdded: NdsRomMeta | null = null;
+    const errors: string[] = [];
+    let addedCount = 0;
+
+    for (const file of fileArr) {
+      try {
+        lastAdded = await saveNdsRom(file);
+        addedCount += 1;
+      } catch (err) {
+        errors.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    try {
+      const updated = await listNdsRoms();
+      setNdsRoms(updated);
+    } catch {
+      // ignore
+    }
+    setNdsBusy(false);
+
+    if (addedCount > 0 && lastAdded) {
+      setNdsNotice({
+        type: 'ok',
+        text:
+          addedCount === 1
+            ? `'${lastAdded.name}' 롬을 내 브라우저 보관함에 저장했습니다. 바로 실행할 수 있습니다!`
+            : `${addedCount}개의 닌텐도 DS 롬을 내 브라우저 보관함에 저장했습니다.`,
+      });
+      if (autoLaunch) {
+        handleLaunchNdsRom(lastAdded.id);
+      }
+    } else if (errors.length > 0) {
+      setNdsNotice({
+        type: 'err',
+        text: errors[0],
+      });
+    }
+  };
+
+  const handleLaunchNdsRom = (romId: string) => {
+    setActiveNdsRomId(romId);
+    setActiveView('nds');
+    setShowNickPanel(false);
+    setShowBanjeomNamePanel(false);
+    setShowCloudPanel(false);
+    setStatusMsg(null);
+    touchNdsRomLastPlayed(romId)
+      .then(() => listNdsRoms())
+      .then((list) => setNdsRoms(list))
+      .catch(() => {});
+  };
+
+  const handleDeleteNdsRom = async (romId: string) => {
+    const target = ndsRoms.find((r) => r.id === romId);
+    const label = target?.name || 'NDS 롬';
+    if (!window.confirm(`'${label}' 롬을 이 브라우저 보관함에서 삭제할까요?`)) {
+      return;
+    }
+    try {
+      await deleteNdsRom(romId);
+      const updated = await listNdsRoms();
+      setNdsRoms(updated);
+      setNdsNotice({
+        type: 'ok',
+        text: `'${label}' 롬을 보관함에서 삭제했습니다.`,
+      });
+      if (activeNdsRomId === romId) {
+        if (updated.length > 0) {
+          setActiveNdsRomId(updated[0].id);
+        } else {
+          setActiveNdsRomId(null);
+          if (activeView === 'nds') setActiveView('home');
+        }
+      }
+    } catch (err) {
+      setNdsNotice({
+        type: 'err',
+        text: `삭제 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
+  const handleApplyNdsPatch = async (romId: string, patchFile: File) => {
+    setNdsBusy(true);
+    setNdsNotice(null);
+    try {
+      const updatedRom = await applyPatchToNdsRom(romId, patchFile);
+      const updatedList = await listNdsRoms();
+      setNdsRoms(updatedList);
+      setNdsNotice({
+        type: 'ok',
+        text: `'${updatedRom.name}'에 '${patchFile.name}' 패치를 적용했습니다! 바로 실행해 보세요.`,
+      });
+      if (activeNdsRomId === romId) {
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setNdsNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setNdsBusy(false);
+    }
+  };
+
+  const handleRemoveNdsPatch = async (romId: string) => {
+    setNdsBusy(true);
+    setNdsNotice(null);
+    try {
+      const restoredRom = await removePatchFromNdsRom(romId);
+      const updatedList = await listNdsRoms();
+      setNdsRoms(updatedList);
+      setNdsNotice({
+        type: 'ok',
+        text: `'${restoredRom.name}'의 패치를 해제하고 원본 롬으로 복구했습니다.`,
+      });
+      if (activeNdsRomId === romId) {
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setNdsNotice({
+        type: 'err',
+        text: `패치 해제 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      setNdsBusy(false);
+    }
+  };
+
+  const handleCycleNdsRotation = () => {
+    setNdsRotation((prev) => (prev === 0 ? 1 : prev === 1 ? 3 : 0));
+  };
+
   const stageMaxWidth =
     activeView === 'banjeom'
       ? 'min(980px, calc((100vh - 155px) * 975 / 675))'
@@ -639,6 +833,10 @@ export const App: React.FC = () => {
       ? 'min(860px, calc((100vh - 155px) * 640 / 480))'
       : activeView === 'gba'
       ? 'min(920px, calc((100vh - 155px) * 3 / 2))'
+      : activeView === 'nds'
+      ? ndsRotation === 0
+        ? 'min(760px, calc((100vh - 155px) * 4 / 5))'
+        : 'min(940px, calc((100vh - 155px) * 3 / 2))'
       : 'min(920px, calc((100vh - 155px) * 730 / 520))';
 
   return (
@@ -763,17 +961,75 @@ export const App: React.FC = () => {
                 />
               </>
             )}
+            {isNdsView && (
+              <>
+                {ndsRoms.slice(0, 3).map((rom) => (
+                  <button
+                    key={rom.id}
+                    type="button"
+                    className={`btn-fun ${activeNdsRom?.id === rom.id ? 'btn-teal' : 'btn-white'}`}
+                    onClick={() => handleLaunchNdsRom(rom.id)}
+                    title={rom.name}
+                  >
+                    {rom.name.length > 13 ? `${rom.name.slice(0, 13)}…` : rom.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn-fun btn-white"
+                  onClick={() => ndsQuickAddInputRef.current?.click()}
+                  title="새 .nds 파일 추가"
+                >
+                  <FolderPlus size={14} /> 롬 추가
+                </button>
+                <input
+                  ref={ndsQuickAddInputRef}
+                  type="file"
+                  accept=".nds,.zip"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      handleAddNdsFiles(e.target.files, true);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </>
+            )}
           </div>
 
           <div className="tool-actions">
-            {(isSwfView || isGbaView) && (
+            {isNdsView && (
+              <>
+                <button
+                  type="button"
+                  className="btn-fun btn-white"
+                  onClick={() => setNdsCore((c) => (c === 'desmume2015' ? 'melonds' : 'desmume2015'))}
+                  title="NDS 에뮬레이터 코어 전환 (DeSmuME / melonDS)"
+                >
+                  코어: {ndsCore === 'melonds' ? 'melonDS' : 'DeSmuME'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${ndsRotation !== 0 ? 'btn-teal' : 'btn-white'}`}
+                  onClick={handleCycleNdsRotation}
+                  title="북모드 게임(호텔 더스크 등)을 위한 화면 회전 전환"
+                >
+                  <RotateCw size={14} />{' '}
+                  {ndsRotation === 0 ? '회전 0°' : ndsRotation === 1 ? '북모드 90°' : '북모드 270°'}
+                </button>
+              </>
+            )}
+
+            {(isSwfView || isGbaView || isNdsView) && (
               <button
                 type="button"
-                className={`btn-fun ${(isGbaView ? gbaSpeed : gameSpeed) === 2 ? 'btn-pink' : 'btn-white'}`}
+                className={`btn-fun ${(isGbaView ? gbaSpeed : isNdsView ? ndsSpeed : gameSpeed) === 2 ? 'btn-pink' : 'btn-white'}`}
                 onClick={handleToggleSpeed}
                 title="게임 진행 속도 전환 (1배속 / 2배속)"
               >
-                <FastForward size={15} /> {(isGbaView ? gbaSpeed : gameSpeed) === 2 ? '2배속 ON' : '1배속'}
+                <FastForward size={15} />{' '}
+                {(isGbaView ? gbaSpeed : isNdsView ? ndsSpeed : gameSpeed) === 2 ? '2배속 ON' : '1배속'}
               </button>
             )}
 
@@ -815,7 +1071,7 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {!isGbaView && (
+            {!isGbaView && !isNdsView && (
               <button
                 type="button"
                 className="btn-fun btn-sky"
@@ -841,7 +1097,7 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {(isSwfView || isGbaView) && (
+            {(isSwfView || isGbaView || isNdsView) && (
               <>
                 <button
                   type="button"
@@ -1114,6 +1370,14 @@ export const App: React.FC = () => {
             onDeleteGbaRom={handleDeleteGbaRom}
             onApplyGbaPatch={handleApplyGbaPatch}
             onRemoveGbaPatch={handleRemoveGbaPatch}
+            ndsRoms={ndsRoms}
+            ndsBusy={ndsBusy}
+            ndsNotice={ndsNotice}
+            onAddNdsFiles={(files) => handleAddNdsFiles(files, false)}
+            onLaunchNdsRom={handleLaunchNdsRom}
+            onDeleteNdsRom={handleDeleteNdsRom}
+            onApplyNdsPatch={handleApplyNdsPatch}
+            onRemoveNdsPatch={handleRemoveNdsPatch}
           />
         ) : activeView === 'funcorn_shop' ? (
           <SpecialShop onGoToGame={handleLaunchFuncorn} />
@@ -1143,6 +1407,32 @@ export const App: React.FC = () => {
               )}
             </div>
           </div>
+        ) : activeView === 'nds' ? (
+          <div className="swf-frame-wrap">
+            <div
+              ref={ndsStageBoxRef}
+              className="swf-stage-box gba-stage-box"
+              style={{
+                aspectRatio: ndsRotation === 0 ? '4 / 5' : '3 / 2',
+                maxWidth: stageMaxWidth,
+              }}
+            >
+              {activeNdsRom ? (
+                <iframe
+                  key={`${activeNdsRom.id}-${ndsCore}-${ndsRotation}-${reloadNonce}`}
+                  ref={ndsIframeRef}
+                  src={`./nds-player.html?romId=${encodeURIComponent(activeNdsRom.id)}&core=${ndsCore}&rot=${ndsRotation}&speed=${ndsSpeed}`}
+                  className="gba-iframe"
+                  title={`NDS - ${activeNdsRom.name}`}
+                  allow="fullscreen; gamepad; autoplay; microphone"
+                />
+              ) : (
+                <div className="swf-error">
+                  보관된 닌텐도 DS 롬이 없습니다. 홈의 닌텐도 DS 목록에서 .nds 파일을 추가해 주세요.
+                </div>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="swf-frame-wrap">
             <div
@@ -1163,7 +1453,7 @@ export const App: React.FC = () => {
           <span>
             {activeView === 'home' ? (
               <>
-                현재 화면: <b>홈 (게임 선택)</b> · 게임별 독립 세이브 · 로컬 GBA 보관함 지원
+                현재 화면: <b>홈 (게임 선택)</b> · 게임별 독립 세이브 · 로컬 GBA·NDS 보관함 지원
               </>
             ) : activeView === 'funcorn_shop' ? (
               <>
@@ -1173,6 +1463,13 @@ export const App: React.FC = () => {
               <>
                 현재 실행 중: <b>GBA · {activeGbaRom?.name || '미선택'}</b> (240×160 · mGBA
                 {gbaSpeed === 2 ? ' · 2배속' : ''})
+              </>
+            ) : activeView === 'nds' ? (
+              <>
+                현재 실행 중: <b>NDS · {activeNdsRom?.name || '미선택'}</b> (
+                {ndsCore === 'melonds' ? 'melonDS' : 'DeSmuME'}
+                {ndsRotation !== 0 ? ` · 북모드 ${ndsRotation === 1 ? '90°' : '270°'}` : ''}
+                {ndsSpeed === 2 ? ' · 2배속' : ''})
               </>
             ) : (
               <>
@@ -1193,8 +1490,10 @@ export const App: React.FC = () => {
               <>💡 상점에서 <b>Ctrl+클릭</b>으로 즉시 구매 · <b>마우스 휠</b>로 아래 항목 스크롤을 지원합니다.</>
             ) : activeView === 'gba' ? (
               <>🎮 방향키: 이동 · <b>Z</b>: A · <b>X</b>: B · <b>Q</b>: L · <b>E</b>: R · <b>Enter</b>: Start · <b>V</b>: Select · 하단 메뉴에서 세이브/키 설정</>
+            ) : activeView === 'nds' ? (
+              <>🖱️ <b>마우스 클릭</b>: 하단 터치 · 방향키: 이동 · <b>Z</b>: A · <b>X</b>: B · <b>A</b>: Y · <b>S</b>: X · <b>Q/E</b>: L/R · 북모드는 상단 <b>화면 회전</b></>
             ) : activeView === 'home' ? (
-              <>💡 플래시 세이브는 게임별로 분리되며, GBA 롬은 서버에 업로드되지 않고 내 브라우저에만 저장됩니다.</>
+              <>💡 플래시 세이브는 게임별로 분리되며, GBA·NDS 롬은 서버에 업로드되지 않고 내 브라우저에만 저장됩니다.</>
             ) : (
               <>💡 FUNSHOP 도우미 구인에서 <b>무료 도우미(초급 이하)</b>와 <b>주문·배달 도우미</b>를 바로 선택할 수 있습니다.</>
             )}
