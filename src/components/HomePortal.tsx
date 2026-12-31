@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import {
+  Bath,
   ChevronDown,
   ChevronRight,
   Gamepad2,
   Pickaxe,
   Play,
+  Scissors,
   ShoppingBag,
+  Soup,
   Sparkles,
   Stethoscope,
   Trash2,
@@ -17,6 +20,7 @@ import { GameSaveScope } from '../lib/supabase';
 export type HanbangEdition = 'normal' | 'easy' | 'se';
 export type BanjeomEdition = 'normal' | 'easy';
 export type DigboyEdition = 'story' | 'classic';
+export type VvvicGameId = 'ttaebuza' | 'bunsikwang' | 'butinasalon';
 
 export const HANBANG_EDITIONS: {
   id: HanbangEdition;
@@ -87,6 +91,52 @@ export const DIGBOY_EDITIONS: {
   },
 ];
 
+export const VVVIC_GAMES: {
+  id: VvvicGameId;
+  title: string;
+  eng: string;
+  tag: string;
+  desc: string;
+  url: string;
+  width: number;
+  height: number;
+  fps: number;
+}[] = [
+  {
+    id: 'ttaebuza',
+    title: '때부자',
+    eng: 'TTAEBUZA',
+    tag: '목욕탕 · 타이쿤',
+    desc: '메메할아버지·꾸꾸니·죠르쥬 선생님과 함께 카운터·구두닦이·때밀기로 목욕탕을 키우는 비비빅 대표 타이쿤!',
+    url: './swf/vvvic/ttaebuza.swf',
+    width: 700,
+    height: 610,
+    fps: 15,
+  },
+  {
+    id: 'bunsikwang',
+    title: '분식왕',
+    eng: 'BUNSIKWANG',
+    tag: '분식점 · 타이쿤',
+    desc: '모펫을 움직여 떡볶이·순대·단무지를 만들고 테이블을 청소하며 손님을 응대하는 비비빅 최고 인기 분식점 경영 게임!',
+    url: './swf/vvvic/bunsikwang.swf',
+    width: 750,
+    height: 620,
+    fps: 30,
+  },
+  {
+    id: 'butinasalon',
+    title: '부티나살롱',
+    eng: 'BUTINA SALON',
+    tag: '패션 · 타이쿤',
+    desc: '의상 주문 전화를 받고 진열장 코디부터 배달까지 해내며 최고의 패션 살롱을 운영하는 비비빅 인기 경영 게임!',
+    url: './swf/vvvic/butinasalon.swf',
+    width: 720,
+    height: 680,
+    fps: 24,
+  },
+];
+
 interface HomePortalProps {
   hanbangEdition: HanbangEdition;
   banjeomEdition: BanjeomEdition;
@@ -100,6 +150,7 @@ interface HomePortalProps {
   onLaunchHanbang: (ed?: HanbangEdition) => void;
   onLaunchBanjeom: (ed?: BanjeomEdition) => void;
   onLaunchDigboy: (ed?: DigboyEdition) => void;
+  onLaunchVvvic: (game: VvvicGameId) => void;
   onDeleteGameSave: (scope: GameSaveScope) => void;
 }
 
@@ -130,6 +181,7 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   onLaunchHanbang,
   onLaunchBanjeom,
   onLaunchDigboy,
+  onLaunchVvvic,
   onDeleteGameSave,
 }) => {
   void saveVersion;
@@ -152,12 +204,15 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   const activeDigboy =
     DIGBOY_EDITIONS.find((e) => e.id === digboyEdition) || DIGBOY_EDITIONS[0];
 
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<'funitto' | 'hangame', boolean>>({
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<'funitto' | 'hangame' | 'vvvic', boolean>
+  >({
     funitto: false,
     hangame: false,
+    vvvic: false,
   });
 
-  const toggleGroup = (group: 'funitto' | 'hangame') => {
+  const toggleGroup = (group: 'funitto' | 'hangame' | 'vvvic') => {
     setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
   };
 
@@ -191,6 +246,14 @@ export const HomePortal: React.FC<HomePortalProps> = ({
             title="한게임 목록 접기/펼치기"
           >
             한게임 1
+          </button>
+          <button
+            type="button"
+            className={`hero-stat-pill pill-vvvic ${collapsedGroups.vvvic ? 'is-collapsed' : ''}`}
+            onClick={() => toggleGroup('vvvic')}
+            title="비비빅 목록 접기/펼치기"
+          >
+            비비빅 3
           </button>
         </div>
       </div>
@@ -515,6 +578,78 @@ export const HomePortal: React.FC<HomePortalProps> = ({
             </div>
           </article>
         </div>
+        )}
+      </section>
+
+      {/* Group 3: VVVIC */}
+      <section className={`arcade-group ${collapsedGroups.vvvic ? 'is-collapsed' : ''}`}>
+        <button
+          type="button"
+          className="arcade-group-header arcade-group-toggle"
+          onClick={() => toggleGroup('vvvic')}
+          aria-expanded={!collapsedGroups.vvvic}
+        >
+          <div className="arcade-group-title-wrap">
+            <span className="group-chevron">
+              {collapsedGroups.vvvic ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+            </span>
+            <span className="group-dot dot-vvvic" />
+            <h2 className="arcade-group-title">비비빅</h2>
+            <span className="arcade-group-sub">VVVIC</span>
+          </div>
+          <div className="arcade-group-right">
+            <span className="arcade-group-count">3개 게임</span>
+            <span className="arcade-group-state">{collapsedGroups.vvvic ? '펼치기' : '접기'}</span>
+          </div>
+        </button>
+
+        {!collapsedGroups.vvvic && (
+          <div className="home-games-grid">
+            {VVVIC_GAMES.map((game) => (
+              <article key={game.id} className="game-portal-card card-vvvic">
+                <div className={`game-card-banner banner-vvvic-${game.id}`}>
+                  <div className="banner-emoji-wrap">
+                    {game.id === 'ttaebuza' ? (
+                      <Bath size={28} />
+                    ) : game.id === 'bunsikwang' ? (
+                      <Soup size={28} />
+                    ) : (
+                      <Scissors size={28} />
+                    )}
+                  </div>
+                  <div className="banner-meta">
+                    <span className="banner-tag tag-vvvic">{game.tag}</span>
+                    <h3 className="banner-title">{game.title}</h3>
+                    <div className="banner-eng">{game.eng}</div>
+                  </div>
+                </div>
+
+                <div className="game-card-body">
+                  <p className="game-card-desc">{game.desc}</p>
+
+                  <div className="game-feature-pills">
+                    <span className="feat-pill pill-vvvic-feat">원작 그대로</span>
+                    <span className="feat-pill pill-vvvic-feat">2배속 지원</span>
+                    <span className="feat-pill pill-vvvic-feat">전체화면</span>
+                  </div>
+
+                  <div className="game-save-strip">
+                    <span className="save-strip-text">✨ 바로 실행 가능한 아케이드 게임</span>
+                  </div>
+                </div>
+
+                <div className="game-card-footer">
+                  <button
+                    type="button"
+                    className="btn-fun btn-pink game-launch-btn"
+                    onClick={() => onLaunchVvvic(game.id)}
+                  >
+                    <Play size={15} /> {game.title} 실행
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
         )}
       </section>
     </div>

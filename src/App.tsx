@@ -36,9 +36,11 @@ import {
   HANBANG_EDITIONS,
   HanbangEdition,
   HomePortal,
+  VVVIC_GAMES,
+  VvvicGameId,
 } from './components/HomePortal';
 
-type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom' | 'digboy';
+type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom' | 'digboy' | 'vvvic';
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
@@ -82,6 +84,7 @@ export const App: React.FC = () => {
   const [hanbangEdition, setHanbangEdition] = useState<HanbangEdition>('normal');
   const [banjeomEdition, setBanjeomEdition] = useState<BanjeomEdition>('normal');
   const [digboyEdition, setDigboyEdition] = useState<DigboyEdition>('story');
+  const [vvvicGame, setVvvicGame] = useState<VvvicGameId>('ttaebuza');
   const [reloadNonce, setReloadNonce] = useState(1);
 
   // Completely isolated cloud sync codes per game
@@ -115,11 +118,13 @@ export const App: React.FC = () => {
     activeView === 'funcorn' ||
     activeView === 'hanbang' ||
     activeView === 'banjeom' ||
-    activeView === 'digboy';
+    activeView === 'digboy' ||
+    activeView === 'vvvic';
   const isFuncornView = activeView === 'funcorn' || activeView === 'funcorn_shop';
   const isHanbangView = activeView === 'hanbang';
   const isBanjeomView = activeView === 'banjeom';
   const isDigboyView = activeView === 'digboy';
+  const isVvvicView = activeView === 'vvvic';
 
   const effectiveSaveScope: GameSaveScope = isHanbangView
     ? 'hanbang'
@@ -180,13 +185,26 @@ export const App: React.FC = () => {
         passBanjeomName: false,
       };
     }
+    if (activeView === 'vvvic') {
+      const g = VVVIC_GAMES.find((x) => x.id === vvvicGame) || VVVIC_GAMES[0];
+      return {
+        title: `비비빅 · ${g.title}`,
+        url: g.url,
+        base: undefined as string | undefined,
+        width: g.width,
+        height: g.height,
+        fps: g.fps,
+        passNickname: false,
+        passBanjeomName: false,
+      };
+    }
     return {
       ...FUNCORN_SWF,
       base: undefined as string | undefined,
       passNickname: true,
       passBanjeomName: false,
     };
-  }, [activeView, hanbangEdition, banjeomEdition, digboyEdition]);
+  }, [activeView, hanbangEdition, banjeomEdition, digboyEdition, vvvicGame]);
 
   useEffect(() => {
     if (!isSwfView) return;
@@ -436,6 +454,15 @@ export const App: React.FC = () => {
     setStatusMsg(null);
   };
 
+  const handleLaunchVvvic = (game: VvvicGameId) => {
+    setVvvicGame(game);
+    setActiveView('vvvic');
+    setShowNickPanel(false);
+    setShowBanjeomNamePanel(false);
+    setShowCloudPanel(false);
+    setStatusMsg(null);
+  };
+
   const stageMaxWidth =
     activeView === 'banjeom'
       ? 'min(980px, calc((100vh - 155px) * 975 / 675))'
@@ -443,6 +470,8 @@ export const App: React.FC = () => {
       ? 'min(860px, calc((100vh - 155px) * 780 / 680))'
       : activeView === 'digboy'
       ? 'min(860px, calc((100vh - 155px) * 640 / 480))'
+      : activeView === 'vvvic'
+      ? `min(880px, calc((100vh - 155px) * ${currentSwf.width} / ${currentSwf.height}))`
       : 'min(920px, calc((100vh - 155px) * 730 / 520))';
 
   return (
@@ -531,6 +560,21 @@ export const App: React.FC = () => {
                 ))}
               </>
             )}
+
+            {isVvvicView && (
+              <>
+                {VVVIC_GAMES.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`btn-fun ${vvvicGame === g.id ? 'btn-pink' : 'btn-white'}`}
+                    onClick={() => setVvvicGame(g.id)}
+                  >
+                    {g.title}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           <div className="tool-actions">
@@ -583,29 +627,31 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            <button
-              type="button"
-              className="btn-fun btn-sky"
-              onClick={() => {
-                setShowCloudPanel((v) => !v);
-                setShowNickPanel(false);
-                setShowBanjeomNamePanel(false);
-                setStatusMsg(null);
-                setRestoreInput('');
-              }}
-              title="현재 게임 전용 클라우드 세이브 백업/불러오기"
-            >
-              <CloudUpload size={15} />{' '}
-              {isHanbangView
-                ? `한방 세이브 (${hanbangCode})`
-                : isBanjeomView
-                ? `반점 세이브 (${banjeomCode})`
-                : isDigboyView
-                ? `굴착 세이브 (${digboyCode})`
-                : isFuncornView
-                ? `펀콘 세이브 (${funcornCode})`
-                : '세이브 관리'}
-            </button>
+            {!isVvvicView && (
+              <button
+                type="button"
+                className="btn-fun btn-sky"
+                onClick={() => {
+                  setShowCloudPanel((v) => !v);
+                  setShowNickPanel(false);
+                  setShowBanjeomNamePanel(false);
+                  setStatusMsg(null);
+                  setRestoreInput('');
+                }}
+                title="현재 게임 전용 클라우드 세이브 백업/불러오기"
+              >
+                <CloudUpload size={15} />{' '}
+                {isHanbangView
+                  ? `한방 세이브 (${hanbangCode})`
+                  : isBanjeomView
+                  ? `반점 세이브 (${banjeomCode})`
+                  : isDigboyView
+                  ? `굴착 세이브 (${digboyCode})`
+                  : isFuncornView
+                  ? `펀콘 세이브 (${funcornCode})`
+                  : '세이브 관리'}
+              </button>
+            )}
 
             {isSwfView && (
               <>
@@ -871,6 +917,7 @@ export const App: React.FC = () => {
             onLaunchHanbang={handleLaunchHanbang}
             onLaunchBanjeom={handleLaunchBanjeom}
             onLaunchDigboy={handleLaunchDigboy}
+            onLaunchVvvic={handleLaunchVvvic}
             onDeleteGameSave={handleDeleteGameSave}
           />
         ) : activeView === 'funcorn_shop' ? (
@@ -918,6 +965,8 @@ export const App: React.FC = () => {
               <>⌨️ 단축키: <b>A</b> 음식 만들기 · <b>S</b> 가방에 넣기 · <b>D</b> 가방에 모두 넣기 · <b>1~0</b> 배달원 · <b>Q~[</b> 아이템</>
             ) : activeView === 'digboy' ? (
               <>💡 상점에서 <b>Ctrl+클릭</b>으로 즉시 구매 · <b>마우스 휠</b>로 아래 항목 스크롤을 지원합니다.</>
+            ) : activeView === 'vvvic' ? (
+              <>💡 비비빅 원작 아케이드 게임입니다. 상단 탭에서 <b>때부자 · 분식왕 · 부티나살롱</b>을 바로 전환할 수 있습니다.</>
             ) : activeView === 'home' ? (
               <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕 · 굴착소년 쿵의 세이브는 게임별로 완전히 분리 관리됩니다.</>
             ) : (

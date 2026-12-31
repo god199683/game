@@ -892,6 +892,12 @@ body,
   color: #5b21b6;
 }
 
+.hero-stat-pill.pill-vvvic {
+  background: #fce7f3;
+  border-color: #fbcfe8;
+  color: #9d174d;
+}
+
 /* Publisher Groups */
 .arcade-group {
   display: flex;
@@ -962,6 +968,10 @@ body,
 
 .group-dot.dot-hangame {
   background: linear-gradient(135deg, #8b5cf6 0%, #4f46e5 100%);
+}
+
+.group-dot.dot-vvvic {
+  background: linear-gradient(135deg, #f472b6 0%, #db2777 100%);
 }
 
 .arcade-group-title {
@@ -1051,6 +1061,21 @@ body,
   color: #4c1d95;
 }
 
+.banner-vvvic-ttaebuza {
+  background: linear-gradient(135deg, #ecfeff 0%, #cffafe 100%);
+  color: #155e75;
+}
+
+.banner-vvvic-bunsikwang {
+  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+  color: #9a3412;
+}
+
+.banner-vvvic-butinasalon {
+  background: linear-gradient(135deg, #fdf2f8 0%, #fce7f3 100%);
+  color: #9d174d;
+}
+
 .banner-emoji-wrap {
   width: 52px;
   height: 52px;
@@ -1096,6 +1121,17 @@ body,
 .banner-tag.tag-digboy {
   background: rgba(124, 58, 237, 0.12);
   color: #6d28d9;
+}
+
+.banner-tag.tag-vvvic {
+  background: rgba(219, 39, 119, 0.12);
+  color: #be185d;
+}
+
+.feat-pill.pill-vvvic-feat {
+  color: #9d174d;
+  background: #fdf2f8;
+  border-color: #fbcfe8;
 }
 
 .banner-title {
