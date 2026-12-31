@@ -47,6 +47,8 @@ interface RufflePlayerElement extends HTMLElement {
       | {
           url: string;
           base?: string;
+          quality?: 'low' | 'medium' | 'high' | 'best';
+          preferredRenderer?: 'webgl' | 'wgpu-webgl' | 'canvas';
           allowScriptAccess?: boolean;
           parameters?: Record<string, string>;
         },
@@ -196,6 +198,12 @@ export const App: React.FC = () => {
     container.innerHTML = '';
 
     let cancelled = false;
+    const preventWheelScroll = (e: WheelEvent) => {
+      if (activeView === 'digboy') {
+        e.preventDefault();
+      }
+    };
+    container.addEventListener('wheel', preventWheelScroll, { passive: false });
 
     const mountRuffle = () => {
       if (cancelled) return;
@@ -215,6 +223,8 @@ export const App: React.FC = () => {
       const loadOptions: {
         url: string;
         base?: string;
+        quality?: 'low' | 'medium' | 'high' | 'best';
+        preferredRenderer?: 'webgl' | 'wgpu-webgl' | 'canvas';
         allowScriptAccess: boolean;
         parameters?: Record<string, string>;
       } = {
@@ -224,6 +234,13 @@ export const App: React.FC = () => {
 
       if (currentSwf.base) {
         loadOptions.base = currentSwf.base;
+      }
+
+      if (activeView === 'digboy') {
+        // Digboy Kung is a BitmapData pixel-art tile game; direct WebGL + low MSAA avoids
+        // wgpu-webgl readback/MSAA stalls while keeping pixel art crisp.
+        loadOptions.preferredRenderer = 'webgl';
+        loadOptions.quality = 'low';
       }
 
       if (currentSwf.passNickname) {
@@ -250,12 +267,14 @@ export const App: React.FC = () => {
       return () => {
         cancelled = true;
         window.clearTimeout(timer);
+        container.removeEventListener('wheel', preventWheelScroll);
       };
     }
 
     return () => {
       cancelled = true;
       playerRef.current = null;
+      container.removeEventListener('wheel', preventWheelScroll);
       if (container) container.innerHTML = '';
     };
   }, [isSwfView, currentSwf, reloadNonce]);
@@ -898,7 +917,7 @@ export const App: React.FC = () => {
             ) : activeView === 'banjeom' ? (
               <>⌨️ 단축키: <b>A</b> 음식 만들기 · <b>S</b> 가방에 넣기 · <b>D</b> 가방에 모두 넣기 · <b>1~0</b> 배달원 · <b>Q~[</b> 아이템</>
             ) : activeView === 'digboy' ? (
-              <>💡 굴착소년 쿵 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
+              <>💡 상점에서 <b>Ctrl+클릭</b>으로 즉시 구매 · <b>마우스 휠</b>로 아래 항목 스크롤을 지원합니다.</>
             ) : activeView === 'home' ? (
               <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕 · 굴착소년 쿵의 세이브는 게임별로 완전히 분리 관리됩니다.</>
             ) : (

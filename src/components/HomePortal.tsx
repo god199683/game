@@ -73,14 +73,14 @@ export const DIGBOY_EDITIONS: {
     id: 'story',
     label: '완전판',
     desc: '오프닝·퀘스트·엔딩 이벤트가 모두 수록된 확장 에디션',
-    url: './swf/digboy/FSADIGBOY19.swf?v=20261231d',
+    url: './swf/digboy/FSADIGBOY19.swf?v=20261231p3',
     base: './swf/digboy/',
   },
   {
     id: 'classic',
     label: '클래식',
     desc: '초기 오리지널 감성으로 즐기는 클래식 에디션',
-    url: './swf/digboy/FSADIGBOY10.swf?v=20261231d',
+    url: './swf/digboy/FSADIGBOY10.swf?v=20261231p3',
     base: './swf/digboy/',
   },
 ];

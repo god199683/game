@@ -15,10 +15,14 @@
         var realPerfNow = performance.now.bind(performance);
         var realRAF = window.requestAnimationFrame.bind(window);
         var speed = 1;
+        var hasAccelerated = false;
         var lastReal = realPerfNow();
         var virtualTime = lastReal;
 
         function getVirtualNow() {
+          if (!hasAccelerated && speed === 1) {
+            return realPerfNow();
+          }
           var now = realPerfNow();
           var dt = now - lastReal;
           if (dt > 0) {
@@ -39,14 +43,23 @@
         }
 
         window.requestAnimationFrame = function (cb) {
+          if (!hasAccelerated && speed === 1) {
+            return realRAF(cb);
+          }
           return realRAF(function () {
             cb(getVirtualNow());
           });
         };
 
         window.__setGameSpeed = function (nextSpeed) {
-          getVirtualNow();
+          if (!hasAccelerated) {
+            lastReal = realPerfNow();
+            virtualTime = lastReal;
+          } else {
+            getVirtualNow();
+          }
           speed = nextSpeed === 2 ? 2 : 1;
+          if (speed === 2) hasAccelerated = true;
           return speed;
         };
         window.__getGameSpeed = function () {
