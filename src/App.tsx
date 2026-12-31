@@ -448,7 +448,7 @@ export const App: React.FC = () => {
   return (
     <div className="swf-app-shell">
       <div className="funitto-window">
-        {/* Top Glossy Funitto Bar */}
+        {/* Top Bar */}
         <div className="funitto-topbar">
           <button
             type="button"
@@ -456,7 +456,7 @@ export const App: React.FC = () => {
             onClick={handleGoHome}
             title="홈으로 돌아가기"
           >
-            🎮 FUNITTO ARCADE
+            🎮 아케이드
           </button>
 
           <div className="mode-tabs">
@@ -496,7 +496,7 @@ export const App: React.FC = () => {
                     className={`btn-fun ${hanbangEdition === ed.id ? 'btn-green' : 'btn-white'}`}
                     onClick={() => setHanbangEdition(ed.id)}
                   >
-                    🏥 한방부르스 {ed.label}
+                    한방부르스 {ed.label}
                   </button>
                 ))}
               </>
@@ -511,7 +511,7 @@ export const App: React.FC = () => {
                     className={`btn-fun ${banjeomEdition === ed.id ? 'btn-red' : 'btn-white'}`}
                     onClick={() => setBanjeomEdition(ed.id)}
                   >
-                    🍜 반점의 제왕 {ed.label}
+                    반점의 제왕 {ed.label}
                   </button>
                 ))}
               </>
@@ -526,7 +526,7 @@ export const App: React.FC = () => {
                     className={`btn-fun ${digboyEdition === ed.id ? 'btn-purple' : 'btn-white'}`}
                     onClick={() => setDigboyEdition(ed.id)}
                   >
-                    ⛏️ 굴착소년 쿵 {ed.label}
+                    굴착소년 쿵 {ed.label}
                   </button>
                 ))}
               </>
