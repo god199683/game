@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Gamepad2,
+  Pickaxe,
   Play,
   ShoppingBag,
   Sparkles,
@@ -13,6 +14,7 @@ import { GameSaveScope } from '../lib/supabase';
 
 export type HanbangEdition = 'normal' | 'easy' | 'se';
 export type BanjeomEdition = 'normal' | 'easy';
+export type DigboyEdition = 'story' | 'classic';
 
 export const HANBANG_EDITIONS: {
   id: HanbangEdition;
@@ -50,26 +52,52 @@ export const BANJEOM_EDITIONS: {
     id: 'normal',
     label: '일반',
     desc: '원작 밸런스 그대로 즐기는 기본 모드',
-    url: './swf/banjeom_v1.5.swf?v=20261231p',
+    url: './swf/banjeom_v1.5.swf?v=20261231s',
   },
   {
     id: 'easy',
     label: 'Easy',
     desc: '여유롭게 중식당을 경영하는 이지 모드',
-    url: './swf/banjeom_easy_v1.5.swf?v=20261231p',
+    url: './swf/banjeom_easy_v1.5.swf?v=20261231s',
+  },
+];
+
+export const DIGBOY_EDITIONS: {
+  id: DigboyEdition;
+  label: string;
+  desc: string;
+  url: string;
+  base: string;
+}[] = [
+  {
+    id: 'story',
+    label: '완전판',
+    desc: '오프닝·퀘스트·엔딩 이벤트가 모두 수록된 확장 에디션',
+    url: './swf/digboy/FSADIGBOY19.swf?v=20261231d',
+    base: './swf/digboy/',
+  },
+  {
+    id: 'classic',
+    label: '클래식',
+    desc: '초기 오리지널 감성으로 즐기는 클래식 에디션',
+    url: './swf/digboy/FSADIGBOY10.swf?v=20261231d',
+    base: './swf/digboy/',
   },
 ];
 
 interface HomePortalProps {
   hanbangEdition: HanbangEdition;
   banjeomEdition: BanjeomEdition;
+  digboyEdition: DigboyEdition;
   saveVersion: number;
   onSelectHanbangEdition: (ed: HanbangEdition) => void;
   onSelectBanjeomEdition: (ed: BanjeomEdition) => void;
+  onSelectDigboyEdition: (ed: DigboyEdition) => void;
   onLaunchFuncorn: () => void;
   onOpenFuncornShop: () => void;
   onLaunchHanbang: (ed?: HanbangEdition) => void;
   onLaunchBanjeom: (ed?: BanjeomEdition) => void;
+  onLaunchDigboy: (ed?: DigboyEdition) => void;
   onDeleteGameSave: (scope: GameSaveScope) => void;
 }
 
@@ -90,13 +118,16 @@ function hasSharedObjectSave(soName: string): boolean {
 export const HomePortal: React.FC<HomePortalProps> = ({
   hanbangEdition,
   banjeomEdition,
+  digboyEdition,
   saveVersion,
   onSelectHanbangEdition,
   onSelectBanjeomEdition,
+  onSelectDigboyEdition,
   onLaunchFuncorn,
   onOpenFuncornShop,
   onLaunchHanbang,
   onLaunchBanjeom,
+  onLaunchDigboy,
   onDeleteGameSave,
 }) => {
   void saveVersion;
@@ -110,11 +141,14 @@ export const HomePortal: React.FC<HomePortalProps> = ({
 
   const hasHanbang = hasSharedObjectSave('FunittoFlash');
   const hasBanjeom = hasSharedObjectSave('FunittoFlash_Food');
+  const hasDigboy = hasSharedObjectSave('HangameFlash');
 
   const activeHanbang =
     HANBANG_EDITIONS.find((e) => e.id === hanbangEdition) || HANBANG_EDITIONS[0];
   const activeBanjeom =
     BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
+  const activeDigboy =
+    DIGBOY_EDITIONS.find((e) => e.id === digboyEdition) || DIGBOY_EDITIONS[0];
 
   return (
     <div className="home-portal">
@@ -327,6 +361,76 @@ export const HomePortal: React.FC<HomePortalProps> = ({
               onClick={() => onLaunchBanjeom(banjeomEdition)}
             >
               <Play size={16} /> 반점의 제왕 ({activeBanjeom.label}) 실행
+            </button>
+          </div>
+        </article>
+
+        {/* Game 4: Digboy Kung */}
+        <article className="game-portal-card card-digboy">
+          <div className="game-card-banner banner-digboy">
+            <div className="banner-emoji-wrap">
+              <Pickaxe size={32} />
+            </div>
+            <div className="banner-meta">
+              <span className="banner-tag tag-digboy">탐험 · 액션</span>
+              <h2 className="banner-title">굴착소년 쿵</h2>
+              <div className="banner-eng">DIGBOY KUNG</div>
+            </div>
+          </div>
+
+          <div className="game-card-body">
+            <p className="game-card-desc">
+              땅속 깊은 곳의 광물과 유물을 캐며 장비를 업그레이드하는 추억의 굴착 어드벤처!
+              오프닝·퀘스트·엔딩 영상까지 함께 즐길 수 있습니다.
+            </p>
+
+            <div className="edition-picker picker-digboy">
+              <div className="edition-picker-label label-digboy">
+                <Sparkles size={13} /> 에디션 선택
+              </div>
+              <div className="edition-btn-row cols-2">
+                {DIGBOY_EDITIONS.map((ed) => (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    className={`edition-pill pill-digboy ${ed.id === digboyEdition ? 'active' : ''}`}
+                    onClick={() => onSelectDigboyEdition(ed.id)}
+                  >
+                    {ed.label}
+                  </button>
+                ))}
+              </div>
+              <div className="edition-desc">{activeDigboy.desc}</div>
+            </div>
+
+            <div className={`game-save-strip ${hasDigboy ? 'has-save' : ''}`}>
+              <span className="save-strip-text">
+                {hasDigboy ? (
+                  <>💾 굴착소년 쿵 저장 데이터 보유 중</>
+                ) : (
+                  <>✨ 자동 저장 지원 · 2가지 에디션</>
+                )}
+              </span>
+              {hasDigboy && (
+                <button
+                  type="button"
+                  className="save-del-btn"
+                  onClick={() => onDeleteGameSave('digboy')}
+                  title="굴착소년 쿵 저장 데이터만 삭제"
+                >
+                  <Trash2 size={12} /> 삭제
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="game-card-footer">
+            <button
+              type="button"
+              className="btn-fun btn-purple game-launch-btn"
+              onClick={() => onLaunchDigboy(digboyEdition)}
+            >
+              <Play size={16} /> 굴착소년 쿵 ({activeDigboy.label}) 실행
             </button>
           </div>
         </article>

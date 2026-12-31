@@ -31,18 +31,25 @@ import { SpecialShop } from './components/SpecialShop';
 import {
   BANJEOM_EDITIONS,
   BanjeomEdition,
+  DIGBOY_EDITIONS,
+  DigboyEdition,
   HANBANG_EDITIONS,
   HanbangEdition,
   HomePortal,
 } from './components/HomePortal';
 
-type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom';
+type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom' | 'digboy';
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
     options:
       | string
-      | { url: string; allowScriptAccess?: boolean; parameters?: Record<string, string> },
+      | {
+          url: string;
+          base?: string;
+          allowScriptAccess?: boolean;
+          parameters?: Record<string, string>;
+        },
   ) => Promise<void>;
   enterFullscreen?: () => void;
 }
@@ -72,12 +79,14 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [hanbangEdition, setHanbangEdition] = useState<HanbangEdition>('normal');
   const [banjeomEdition, setBanjeomEdition] = useState<BanjeomEdition>('normal');
+  const [digboyEdition, setDigboyEdition] = useState<DigboyEdition>('story');
   const [reloadNonce, setReloadNonce] = useState(1);
 
   // Completely isolated cloud sync codes per game
   const [funcornCode, setFuncornCode] = useState(() => getOrCreateSyncCode('funcorn'));
   const [hanbangCode, setHanbangCode] = useState(() => getOrCreateSyncCode('hanbang'));
   const [banjeomCode, setBanjeomCode] = useState(() => getOrCreateSyncCode('banjeom'));
+  const [digboyCode, setDigboyCode] = useState(() => getOrCreateSyncCode('digboy'));
   const [cloudScope, setCloudScope] = useState<GameSaveScope>('funcorn');
   const [restoreInput, setRestoreInput] = useState('');
   const [showCloudPanel, setShowCloudPanel] = useState(false);
@@ -100,15 +109,22 @@ export const App: React.FC = () => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<RufflePlayerElement | null>(null);
 
-  const isSwfView = activeView === 'funcorn' || activeView === 'hanbang' || activeView === 'banjeom';
+  const isSwfView =
+    activeView === 'funcorn' ||
+    activeView === 'hanbang' ||
+    activeView === 'banjeom' ||
+    activeView === 'digboy';
   const isFuncornView = activeView === 'funcorn' || activeView === 'funcorn_shop';
   const isHanbangView = activeView === 'hanbang';
   const isBanjeomView = activeView === 'banjeom';
+  const isDigboyView = activeView === 'digboy';
 
   const effectiveSaveScope: GameSaveScope = isHanbangView
     ? 'hanbang'
     : isBanjeomView
     ? 'banjeom'
+    : isDigboyView
+    ? 'digboy'
     : isFuncornView
     ? 'funcorn'
     : cloudScope;
@@ -118,6 +134,8 @@ export const App: React.FC = () => {
       ? hanbangCode
       : effectiveSaveScope === 'banjeom'
       ? banjeomCode
+      : effectiveSaveScope === 'digboy'
+      ? digboyCode
       : funcornCode;
 
   const currentSwf = useMemo(() => {
@@ -126,30 +144,47 @@ export const App: React.FC = () => {
       return {
         title: `한방부르스 (${ed.label})`,
         url: ed.url,
+        base: undefined as string | undefined,
         width: 780,
         height: 680,
         fps: 24,
         passNickname: false,
-      };
-    }
-      if (activeView === 'banjeom') {
-        const ed = BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
-        return {
-          title: `반점의 제왕 (${ed.label})`,
-          url: ed.url,
-          width: 975,
-          height: 675,
-          fps: 20,
-          passNickname: false,
-          passBanjeomName: true,
-        };
-      }
-      return {
-        ...FUNCORN_SWF,
-        passNickname: true,
         passBanjeomName: false,
       };
-  }, [activeView, hanbangEdition, banjeomEdition]);
+    }
+    if (activeView === 'banjeom') {
+      const ed = BANJEOM_EDITIONS.find((e) => e.id === banjeomEdition) || BANJEOM_EDITIONS[0];
+      return {
+        title: `반점의 제왕 (${ed.label})`,
+        url: ed.url,
+        base: undefined as string | undefined,
+        width: 975,
+        height: 675,
+        fps: 20,
+        passNickname: false,
+        passBanjeomName: true,
+      };
+    }
+    if (activeView === 'digboy') {
+      const ed = DIGBOY_EDITIONS.find((e) => e.id === digboyEdition) || DIGBOY_EDITIONS[0];
+      return {
+        title: `굴착소년 쿵 (${ed.label})`,
+        url: ed.url,
+        base: ed.base as string | undefined,
+        width: 640,
+        height: 480,
+        fps: 30,
+        passNickname: false,
+        passBanjeomName: false,
+      };
+    }
+    return {
+      ...FUNCORN_SWF,
+      base: undefined as string | undefined,
+      passNickname: true,
+      passBanjeomName: false,
+    };
+  }, [activeView, hanbangEdition, banjeomEdition, digboyEdition]);
 
   useEffect(() => {
     if (!isSwfView) return;
@@ -179,6 +214,7 @@ export const App: React.FC = () => {
 
       const loadOptions: {
         url: string;
+        base?: string;
         allowScriptAccess: boolean;
         parameters?: Record<string, string>;
       } = {
@@ -186,11 +222,15 @@ export const App: React.FC = () => {
         allowScriptAccess: true,
       };
 
+      if (currentSwf.base) {
+        loadOptions.base = currentSwf.base;
+      }
+
       if (currentSwf.passNickname) {
         loadOptions.parameters = {
           custom_nick: readPlayerNickname(),
         };
-      } else if ('passBanjeomName' in currentSwf && currentSwf.passBanjeomName) {
+      } else if (currentSwf.passBanjeomName) {
         loadOptions.parameters = {
           custom_restaurant_name: readBanjeomName(),
         };
@@ -277,6 +317,8 @@ export const App: React.FC = () => {
         const restoredBanjeom = readBanjeomName();
         setBanjeomName(restoredBanjeom);
         setBanjeomNameDraft(restoredBanjeom);
+      } else if (effectiveSaveScope === 'digboy') {
+        setDigboyCode(clean);
       } else {
         setFuncornCode(clean);
         const restoredNick = readPlayerNickname();
@@ -294,6 +336,8 @@ export const App: React.FC = () => {
         ? '한방부르스'
         : targetScope === 'banjeom'
         ? '반점의 제왕'
+        : targetScope === 'digboy'
+        ? '굴착소년 쿵'
         : '펀콘 공장';
     if (
       !window.confirm(
@@ -363,11 +407,23 @@ export const App: React.FC = () => {
     setStatusMsg(null);
   };
 
+  const handleLaunchDigboy = (ed?: DigboyEdition) => {
+    if (ed) setDigboyEdition(ed);
+    setActiveView('digboy');
+    setCloudScope('digboy');
+    setShowNickPanel(false);
+    setShowBanjeomNamePanel(false);
+    setShowCloudPanel(false);
+    setStatusMsg(null);
+  };
+
   const stageMaxWidth =
     activeView === 'banjeom'
       ? 'min(980px, calc((100vh - 155px) * 975 / 675))'
       : activeView === 'hanbang'
       ? 'min(860px, calc((100vh - 155px) * 780 / 680))'
+      : activeView === 'digboy'
+      ? 'min(860px, calc((100vh - 155px) * 640 / 480))'
       : 'min(920px, calc((100vh - 155px) * 730 / 520))';
 
   return (
@@ -441,6 +497,21 @@ export const App: React.FC = () => {
                 ))}
               </>
             )}
+
+            {isDigboyView && (
+              <>
+                {DIGBOY_EDITIONS.map((ed) => (
+                  <button
+                    key={ed.id}
+                    type="button"
+                    className={`btn-fun ${digboyEdition === ed.id ? 'btn-purple' : 'btn-white'}`}
+                    onClick={() => setDigboyEdition(ed.id)}
+                  >
+                    ⛏️ 굴착소년 쿵 {ed.label}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           <div className="tool-actions">
@@ -510,6 +581,8 @@ export const App: React.FC = () => {
                 ? `한방 세이브 (${hanbangCode})`
                 : isBanjeomView
                 ? `반점 세이브 (${banjeomCode})`
+                : isDigboyView
+                ? `굴착 세이브 (${digboyCode})`
                 : isFuncornView
                 ? `펀콘 세이브 (${funcornCode})`
                 : '세이브 관리'}
@@ -675,6 +748,18 @@ export const App: React.FC = () => {
                 >
                   🍜 반점의 제왕 세이브
                 </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'digboy' ? 'btn-purple' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('digboy');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  ⛏️ 굴착소년 쿵 세이브
+                </button>
               </div>
             )}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -688,6 +773,11 @@ export const App: React.FC = () => {
                   <>
                     🍜 <b>반점의 제왕 전용</b> 세이브(<code>FunittoFlash_Food</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
                     <b style={{ color: '#dc2626' }}>{banjeomCode}</b>
+                  </>
+                ) : effectiveSaveScope === 'digboy' ? (
+                  <>
+                    ⛏️ <b>굴착소년 쿵 전용</b> 세이브(<code>HangameFlash</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#7c3aed' }}>{digboyCode}</b>
                   </>
                 ) : (
                   <>
@@ -714,6 +804,8 @@ export const App: React.FC = () => {
                       ? '한방 코드 (HB-XXXXXX)'
                       : effectiveSaveScope === 'banjeom'
                       ? '반점 코드 (BJ-XXXXXX)'
+                      : effectiveSaveScope === 'digboy'
+                      ? '굴착 코드 (DG-XXXXXX)'
                       : '펀콘 코드 (FC-XXXXXX)'
                   }
                   className="code-input"
@@ -750,13 +842,16 @@ export const App: React.FC = () => {
           <HomePortal
             hanbangEdition={hanbangEdition}
             banjeomEdition={banjeomEdition}
+            digboyEdition={digboyEdition}
             saveVersion={reloadNonce}
             onSelectHanbangEdition={setHanbangEdition}
             onSelectBanjeomEdition={setBanjeomEdition}
+            onSelectDigboyEdition={setDigboyEdition}
             onLaunchFuncorn={handleLaunchFuncorn}
             onOpenFuncornShop={handleOpenFuncornShop}
             onLaunchHanbang={handleLaunchHanbang}
             onLaunchBanjeom={handleLaunchBanjeom}
+            onLaunchDigboy={handleLaunchDigboy}
             onDeleteGameSave={handleDeleteGameSave}
           />
         ) : activeView === 'funcorn_shop' ? (
@@ -801,9 +896,11 @@ export const App: React.FC = () => {
             {activeView === 'hanbang' ? (
               <>💡 나의 집에서 바로 <b>아이템 상점</b>을 이용할 수 있으며, 보유·구매 아이템은 <b>영구 적용</b>됩니다.</>
             ) : activeView === 'banjeom' ? (
-              <>💡 상단 <b>반점 이름</b> 버튼으로 한글 반점 이름을 편하게 변경할 수 있습니다.</>
+              <>⌨️ 단축키: <b>A</b> 음식 만들기 · <b>S</b> 가방에 넣기 · <b>D</b> 가방에 모두 넣기 · <b>1~0</b> 배달원 · <b>Q~[</b> 아이템</>
+            ) : activeView === 'digboy' ? (
+              <>💡 굴착소년 쿵 세이브는 다른 게임과 완전히 분리되어 저장·백업됩니다.</>
             ) : activeView === 'home' ? (
-              <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕의 세이브는 게임별로 완전히 분리 관리됩니다.</>
+              <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕 · 굴착소년 쿵의 세이브는 게임별로 완전히 분리 관리됩니다.</>
             ) : (
               <>💡 FUNSHOP 도우미 구인에서 <b>무료 도우미(초급 이하)</b>와 <b>주문·배달 도우미</b>를 바로 선택할 수 있습니다.</>
             )}

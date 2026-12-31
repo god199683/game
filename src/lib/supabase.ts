@@ -14,7 +14,7 @@ export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY,
 });
 
 export type CloudStatus = 'online' | 'schema_needed' | 'offline';
-export type GameSaveScope = 'funcorn' | 'hanbang' | 'banjeom';
+export type GameSaveScope = 'funcorn' | 'hanbang' | 'banjeom' | 'digboy';
 
 const SCOPE_META: Record<
   GameSaveScope,
@@ -46,6 +46,13 @@ const SCOPE_META: Record<
     playerName: 'BANJEOM_SWF',
     label: '반점의 제왕',
     soName: 'FunittoFlash_Food',
+  },
+  digboy: {
+    codeKey: 'digboy_swf_sync_code',
+    codePrefix: 'DG-',
+    playerName: 'DIGBOY_SWF',
+    label: '굴착소년 쿵',
+    soName: 'HangameFlash',
   },
 };
 
