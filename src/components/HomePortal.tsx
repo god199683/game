@@ -1,26 +1,26 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  Bath,
   ChevronDown,
   ChevronRight,
+  FolderPlus,
   Gamepad2,
+  HardDrive,
   Pickaxe,
   Play,
-  Scissors,
   ShoppingBag,
-  Soup,
   Sparkles,
   Stethoscope,
   Trash2,
+  Upload,
   UtensilsCrossed,
 } from 'lucide-react';
 import { numField, readFuncornSol, readPlayerNickname } from '../lib/sol';
 import { GameSaveScope } from '../lib/supabase';
+import { formatRomSize, GbaRomMeta } from '../lib/gbaStorage';
 
 export type HanbangEdition = 'normal' | 'easy' | 'se';
 export type BanjeomEdition = 'normal' | 'easy';
 export type DigboyEdition = 'story' | 'classic';
-export type VvvicGameId = 'ttaebuza' | 'bunsikwang' | 'butinasalon';
 
 export const HANBANG_EDITIONS: {
   id: HanbangEdition;
@@ -91,52 +91,6 @@ export const DIGBOY_EDITIONS: {
   },
 ];
 
-export const VVVIC_GAMES: {
-  id: VvvicGameId;
-  title: string;
-  eng: string;
-  tag: string;
-  desc: string;
-  url: string;
-  width: number;
-  height: number;
-  fps: number;
-}[] = [
-  {
-    id: 'ttaebuza',
-    title: '때부자',
-    eng: 'TTAEBUZA',
-    tag: '목욕탕 · 타이쿤',
-    desc: '메메할아버지·꾸꾸니·죠르쥬 선생님과 함께 카운터·구두닦이·때밀기로 목욕탕을 키우는 비비빅 대표 타이쿤!',
-    url: './swf/vvvic/ttaebuza.swf',
-    width: 700,
-    height: 610,
-    fps: 15,
-  },
-  {
-    id: 'bunsikwang',
-    title: '분식왕',
-    eng: 'BUNSIKWANG',
-    tag: '분식점 · 타이쿤',
-    desc: '모펫을 움직여 떡볶이·순대·단무지를 만들고 테이블을 청소하며 손님을 응대하는 비비빅 최고 인기 분식점 경영 게임!',
-    url: './swf/vvvic/bunsikwang.swf',
-    width: 750,
-    height: 620,
-    fps: 30,
-  },
-  {
-    id: 'butinasalon',
-    title: '부티나살롱',
-    eng: 'BUTINA SALON',
-    tag: '패션 · 타이쿤',
-    desc: '의상 주문 전화를 받고 진열장 코디부터 배달까지 해내며 최고의 패션 살롱을 운영하는 비비빅 인기 경영 게임!',
-    url: './swf/vvvic/butinasalon.swf',
-    width: 720,
-    height: 680,
-    fps: 24,
-  },
-];
-
 interface HomePortalProps {
   hanbangEdition: HanbangEdition;
   banjeomEdition: BanjeomEdition;
@@ -150,8 +104,13 @@ interface HomePortalProps {
   onLaunchHanbang: (ed?: HanbangEdition) => void;
   onLaunchBanjeom: (ed?: BanjeomEdition) => void;
   onLaunchDigboy: (ed?: DigboyEdition) => void;
-  onLaunchVvvic: (game: VvvicGameId) => void;
   onDeleteGameSave: (scope: GameSaveScope) => void;
+  gbaRoms: GbaRomMeta[];
+  gbaBusy: boolean;
+  gbaNotice: { type: 'ok' | 'err'; text: string } | null;
+  onAddGbaFiles: (files: FileList | File[]) => void;
+  onLaunchGbaRom: (romId: string) => void;
+  onDeleteGbaRom: (romId: string) => void;
 }
 
 function hasSharedObjectSave(soName: string): boolean {
@@ -181,8 +140,13 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   onLaunchHanbang,
   onLaunchBanjeom,
   onLaunchDigboy,
-  onLaunchVvvic,
   onDeleteGameSave,
+  gbaRoms,
+  gbaBusy,
+  gbaNotice,
+  onAddGbaFiles,
+  onLaunchGbaRom,
+  onDeleteGbaRom,
 }) => {
   void saveVersion;
   const funcornSol = readFuncornSol();
@@ -205,15 +169,26 @@ export const HomePortal: React.FC<HomePortalProps> = ({
     DIGBOY_EDITIONS.find((e) => e.id === digboyEdition) || DIGBOY_EDITIONS[0];
 
   const [collapsedGroups, setCollapsedGroups] = useState<
-    Record<'funitto' | 'hangame' | 'vvvic', boolean>
+    Record<'funitto' | 'hangame' | 'gba', boolean>
   >({
-    funitto: false,
-    hangame: false,
-    vvvic: false,
+    funitto: true,
+    hangame: true,
+    gba: true,
   });
+  const [isDraggingGba, setIsDraggingGba] = useState(false);
+  const gbaFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const toggleGroup = (group: 'funitto' | 'hangame' | 'vvvic') => {
+  const toggleGroup = (group: 'funitto' | 'hangame' | 'gba') => {
     setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
+  const handleGbaDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingGba(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onAddGbaFiles(e.dataTransfer.files);
+    }
   };
 
   return (
@@ -223,11 +198,11 @@ export const HomePortal: React.FC<HomePortalProps> = ({
         <div className="home-hero-left">
           <div className="home-hero-badge">
             <Gamepad2 size={14} />
-            <span>RETRO FLASH ARCADE</span>
+            <span>RETRO ARCADE</span>
           </div>
-          <h1 className="home-hero-title">추억의 플래시 게임 아케이드</h1>
+          <h1 className="home-hero-title">추억의 게임 아케이드</h1>
           <p className="home-hero-sub">
-            원하는 게임을 골라 바로 플레이하세요 · 게임별 독립 저장 · 클라우드 백업 · 2배속 지원
+            원하는 목록을 펼쳐 바로 플레이하세요 · 게임별 독립 저장 · 로컬 GBA 에뮬레이터 · 2배속 지원
           </p>
         </div>
         <div className="home-hero-stats">
@@ -249,11 +224,11 @@ export const HomePortal: React.FC<HomePortalProps> = ({
           </button>
           <button
             type="button"
-            className={`hero-stat-pill pill-vvvic ${collapsedGroups.vvvic ? 'is-collapsed' : ''}`}
-            onClick={() => toggleGroup('vvvic')}
-            title="비비빅 목록 접기/펼치기"
+            className={`hero-stat-pill pill-gba ${collapsedGroups.gba ? 'is-collapsed' : ''}`}
+            onClick={() => toggleGroup('gba')}
+            title="GBA 에뮬레이터 목록 접기/펼치기"
           >
-            비비빅 3
+            GBA {gbaRoms.length}
           </button>
         </div>
       </div>
@@ -581,74 +556,152 @@ export const HomePortal: React.FC<HomePortalProps> = ({
         )}
       </section>
 
-      {/* Group 3: VVVIC */}
-      <section className={`arcade-group ${collapsedGroups.vvvic ? 'is-collapsed' : ''}`}>
+      {/* Group 3: GBA Local Emulator */}
+      <section className={`arcade-group ${collapsedGroups.gba ? 'is-collapsed' : ''}`}>
         <button
           type="button"
           className="arcade-group-header arcade-group-toggle"
-          onClick={() => toggleGroup('vvvic')}
-          aria-expanded={!collapsedGroups.vvvic}
+          onClick={() => toggleGroup('gba')}
+          aria-expanded={!collapsedGroups.gba}
         >
           <div className="arcade-group-title-wrap">
             <span className="group-chevron">
-              {collapsedGroups.vvvic ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+              {collapsedGroups.gba ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
             </span>
-            <span className="group-dot dot-vvvic" />
-            <h2 className="arcade-group-title">비비빅</h2>
-            <span className="arcade-group-sub">VVVIC</span>
+            <span className="group-dot dot-gba" />
+            <h2 className="arcade-group-title">게임보이 어드밴스</h2>
+            <span className="arcade-group-sub">GBA · 로컬 롬 보관함</span>
           </div>
           <div className="arcade-group-right">
-            <span className="arcade-group-count">3개 게임</span>
-            <span className="arcade-group-state">{collapsedGroups.vvvic ? '펼치기' : '접기'}</span>
+            <span className="arcade-group-count">보관 {gbaRoms.length}개</span>
+            <span className="arcade-group-state">{collapsedGroups.gba ? '펼치기' : '접기'}</span>
           </div>
         </button>
 
-        {!collapsedGroups.vvvic && (
-          <div className="home-games-grid">
-            {VVVIC_GAMES.map((game) => (
-              <article key={game.id} className="game-portal-card card-vvvic">
-                <div className={`game-card-banner banner-vvvic-${game.id}`}>
+        {!collapsedGroups.gba && (
+          <div className="gba-group-body">
+            {gbaNotice && (
+              <div className={`gba-notice ${gbaNotice.type === 'err' ? 'is-err' : 'is-ok'}`}>
+                {gbaNotice.type === 'err' ? '⚠️' : '✅'} {gbaNotice.text}
+              </div>
+            )}
+
+            <div className="home-games-grid">
+              {/* Add Local GBA ROM Card */}
+              <div
+                className={`game-portal-card gba-drop-card ${isDraggingGba ? 'is-dragging' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingGba(true);
+                }}
+                onDragLeave={() => setIsDraggingGba(false)}
+                onDrop={handleGbaDrop}
+              >
+                <div className="game-card-banner banner-gba-add">
                   <div className="banner-emoji-wrap">
-                    {game.id === 'ttaebuza' ? (
-                      <Bath size={28} />
-                    ) : game.id === 'bunsikwang' ? (
-                      <Soup size={28} />
-                    ) : (
-                      <Scissors size={28} />
-                    )}
+                    <FolderPlus size={28} />
                   </div>
                   <div className="banner-meta">
-                    <span className="banner-tag tag-vvvic">{game.tag}</span>
-                    <h3 className="banner-title">{game.title}</h3>
-                    <div className="banner-eng">{game.eng}</div>
+                    <span className="banner-tag tag-gba">로컬 전용 · 서버 미업로드</span>
+                    <h3 className="banner-title">GBA 롬 추가</h3>
+                    <div className="banner-eng">ADD LOCAL .GBA / .ZIP</div>
                   </div>
                 </div>
 
                 <div className="game-card-body">
-                  <p className="game-card-desc">{game.desc}</p>
+                  <p className="game-card-desc">
+                    내 PC의 <b>.gba</b> 또는 <b>.zip</b> 파일을 여기로 끌어다 놓거나 선택해 등록하세요.
+                    서버에 올라가지 않고 <b>내 브라우저(IndexedDB)</b>에만 안전하게 보관됩니다.
+                  </p>
 
-                  <div className="game-feature-pills">
-                    <span className="feat-pill pill-vvvic-feat">원작 그대로</span>
-                    <span className="feat-pill pill-vvvic-feat">2배속 지원</span>
-                    <span className="feat-pill pill-vvvic-feat">전체화면</span>
+                  <div className="gba-drop-zone" onClick={() => gbaFileInputRef.current?.click()}>
+                    <Upload size={20} />
+                    <span>{gbaBusy ? '보관함에 저장하는 중...' : '클릭하거나 .gba 파일을 드래그하세요'}</span>
                   </div>
 
-                  <div className="game-save-strip">
-                    <span className="save-strip-text">✨ 바로 실행 가능한 아케이드 게임</span>
-                  </div>
+                  <input
+                    ref={gbaFileInputRef}
+                    type="file"
+                    accept=".gba,.zip"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        onAddGbaFiles(e.target.files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
                 </div>
 
                 <div className="game-card-footer">
                   <button
                     type="button"
-                    className="btn-fun btn-pink game-launch-btn"
-                    onClick={() => onLaunchVvvic(game.id)}
+                    className="btn-fun btn-indigo game-launch-btn"
+                    disabled={gbaBusy}
+                    onClick={() => gbaFileInputRef.current?.click()}
                   >
-                    <Play size={15} /> {game.title} 실행
+                    <Upload size={15} /> 내 PC에서 .gba 선택
                   </button>
                 </div>
-              </article>
-            ))}
+              </div>
+
+              {/* Saved Local GBA ROM Cards */}
+              {gbaRoms.map((rom) => (
+                <article key={rom.id} className="game-portal-card card-gba">
+                  <div className="game-card-banner banner-gba">
+                    <div className="banner-emoji-wrap">
+                      <Gamepad2 size={28} />
+                    </div>
+                    <div className="banner-meta">
+                      <span className="banner-tag tag-gba">GBA · 로컬 보관</span>
+                      <h3 className="banner-title gba-rom-title" title={rom.name}>
+                        {rom.name}
+                      </h3>
+                      <div className="banner-eng">{formatRomSize(rom.size)} · mGBA</div>
+                    </div>
+                  </div>
+
+                  <div className="game-card-body">
+                    <p className="game-card-desc">
+                      브라우저에 저장된 로컬 GBA 게임입니다. 키보드·게임패드, 인게임 세이브, 상태 저장,
+                      2배속, 전체화면을 지원합니다.
+                    </p>
+
+                    <div className="game-feature-pills">
+                      <span className="feat-pill pill-gba-feat">인게임·상태 저장</span>
+                      <span className="feat-pill pill-gba-feat">2배속 지원</span>
+                      <span className="feat-pill pill-gba-feat">키/패드 설정</span>
+                    </div>
+
+                    <div className="game-save-strip has-save">
+                      <span className="save-strip-text">
+                        <HardDrive size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+                        내 브라우저 보관 중 ({formatRomSize(rom.size)})
+                      </span>
+                      <button
+                        type="button"
+                        className="save-del-btn"
+                        onClick={() => onDeleteGbaRom(rom.id)}
+                        title="이 GBA 롬을 브라우저 보관함에서 삭제"
+                      >
+                        <Trash2 size={12} /> 삭제
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="game-card-footer">
+                    <button
+                      type="button"
+                      className="btn-fun btn-indigo game-launch-btn"
+                      onClick={() => onLaunchGbaRom(rom.id)}
+                    >
+                      <Play size={15} /> 실행하기
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
           </div>
         )}
       </section>

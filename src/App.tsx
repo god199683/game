@@ -4,6 +4,7 @@ import {
   CloudDownload,
   CloudUpload,
   FastForward,
+  FolderPlus,
   Home,
   Maximize2,
   RefreshCw,
@@ -12,6 +13,13 @@ import {
   Trash2,
   UserPen,
 } from 'lucide-react';
+import {
+  GbaRomMeta,
+  deleteGbaRom,
+  listGbaRoms,
+  saveGbaRom,
+  touchGbaRomLastPlayed,
+} from './lib/gbaStorage';
 import {
   GameSaveScope,
   backupSharedObjectsToCloud,
@@ -36,11 +44,16 @@ import {
   HANBANG_EDITIONS,
   HanbangEdition,
   HomePortal,
-  VVVIC_GAMES,
-  VvvicGameId,
 } from './components/HomePortal';
 
-type ActiveView = 'home' | 'funcorn' | 'funcorn_shop' | 'hanbang' | 'banjeom' | 'digboy' | 'vvvic';
+type ActiveView =
+  | 'home'
+  | 'funcorn'
+  | 'funcorn_shop'
+  | 'hanbang'
+  | 'banjeom'
+  | 'digboy'
+  | 'gba';
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
@@ -84,7 +97,11 @@ export const App: React.FC = () => {
   const [hanbangEdition, setHanbangEdition] = useState<HanbangEdition>('normal');
   const [banjeomEdition, setBanjeomEdition] = useState<BanjeomEdition>('normal');
   const [digboyEdition, setDigboyEdition] = useState<DigboyEdition>('story');
-  const [vvvicGame, setVvvicGame] = useState<VvvicGameId>('ttaebuza');
+  const [gbaRoms, setGbaRoms] = useState<GbaRomMeta[]>([]);
+  const [activeGbaRomId, setActiveGbaRomId] = useState<string | null>(null);
+  const [gbaSpeed, setGbaSpeed] = useState<1 | 2>(1);
+  const [gbaBusy, setGbaBusy] = useState(false);
+  const [gbaNotice, setGbaNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(1);
 
   // Completely isolated cloud sync codes per game
@@ -113,18 +130,35 @@ export const App: React.FC = () => {
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<RufflePlayerElement | null>(null);
+  const gbaIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const gbaStageBoxRef = useRef<HTMLDivElement | null>(null);
+  const gbaQuickAddInputRef = useRef<HTMLInputElement | null>(null);
 
   const isSwfView =
     activeView === 'funcorn' ||
     activeView === 'hanbang' ||
     activeView === 'banjeom' ||
-    activeView === 'digboy' ||
-    activeView === 'vvvic';
+    activeView === 'digboy';
   const isFuncornView = activeView === 'funcorn' || activeView === 'funcorn_shop';
   const isHanbangView = activeView === 'hanbang';
   const isBanjeomView = activeView === 'banjeom';
   const isDigboyView = activeView === 'digboy';
-  const isVvvicView = activeView === 'vvvic';
+  const isGbaView = activeView === 'gba';
+
+  const activeGbaRom = useMemo(
+    () => gbaRoms.find((r) => r.id === activeGbaRomId) || gbaRoms[0] || null,
+    [gbaRoms, activeGbaRomId],
+  );
+
+  useEffect(() => {
+    listGbaRoms()
+      .then((list) => {
+        setGbaRoms(list);
+      })
+      .catch(() => {
+        // ignore if IndexedDB is unavailable
+      });
+  }, []);
 
   const effectiveSaveScope: GameSaveScope = isHanbangView
     ? 'hanbang'
@@ -185,26 +219,13 @@ export const App: React.FC = () => {
         passBanjeomName: false,
       };
     }
-    if (activeView === 'vvvic') {
-      const g = VVVIC_GAMES.find((x) => x.id === vvvicGame) || VVVIC_GAMES[0];
-      return {
-        title: `비비빅 · ${g.title}`,
-        url: g.url,
-        base: undefined as string | undefined,
-        width: g.width,
-        height: g.height,
-        fps: g.fps,
-        passNickname: false,
-        passBanjeomName: false,
-      };
-    }
     return {
       ...FUNCORN_SWF,
       base: undefined as string | undefined,
       passNickname: true,
       passBanjeomName: false,
     };
-  }, [activeView, hanbangEdition, banjeomEdition, digboyEdition, vvvicGame]);
+  }, [activeView, hanbangEdition, banjeomEdition, digboyEdition]);
 
   useEffect(() => {
     if (!isSwfView) return;
@@ -298,6 +319,14 @@ export const App: React.FC = () => {
   }, [isSwfView, currentSwf, reloadNonce]);
 
   const handleFullscreen = () => {
+    if (isGbaView) {
+      gbaIframeRef.current?.contentWindow?.postMessage(
+        { type: 'gba:fullscreen' },
+        window.location.origin,
+      );
+      gbaStageBoxRef.current?.requestFullscreen?.().catch(() => {});
+      return;
+    }
     const player = playerRef.current;
     if (player?.enterFullscreen) {
       player.enterFullscreen();
@@ -307,6 +336,15 @@ export const App: React.FC = () => {
   };
 
   const handleToggleSpeed = () => {
+    if (isGbaView) {
+      const next: 1 | 2 = gbaSpeed === 1 ? 2 : 1;
+      setGbaSpeed(next);
+      gbaIframeRef.current?.contentWindow?.postMessage(
+        { type: 'gba:set-speed', speed: next },
+        window.location.origin,
+      );
+      return;
+    }
     const next: 1 | 2 = gameSpeed === 1 ? 2 : 1;
     window.__setGameSpeed?.(next);
     setGameSpeed(next);
@@ -454,13 +492,92 @@ export const App: React.FC = () => {
     setStatusMsg(null);
   };
 
-  const handleLaunchVvvic = (game: VvvicGameId) => {
-    setVvvicGame(game);
-    setActiveView('vvvic');
+  const handleAddGbaFiles = async (files: FileList | File[], autoLaunch = false) => {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    setGbaBusy(true);
+    setGbaNotice(null);
+    let lastAdded: GbaRomMeta | null = null;
+    const errors: string[] = [];
+    let addedCount = 0;
+
+    for (const file of fileArr) {
+      try {
+        lastAdded = await saveGbaRom(file);
+        addedCount += 1;
+      } catch (err) {
+        errors.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    try {
+      const updated = await listGbaRoms();
+      setGbaRoms(updated);
+    } catch {
+      // ignore
+    }
+    setGbaBusy(false);
+
+    if (addedCount > 0 && lastAdded) {
+      setGbaNotice({
+        type: 'ok',
+        text:
+          addedCount === 1
+            ? `'${lastAdded.name}' 롬을 내 브라우저 보관함에 저장했습니다. 바로 실행할 수 있습니다!`
+            : `${addedCount}개의 GBA 롬을 내 브라우저 보관함에 저장했습니다.`,
+      });
+      if (autoLaunch) {
+        handleLaunchGbaRom(lastAdded.id);
+      }
+    } else if (errors.length > 0) {
+      setGbaNotice({
+        type: 'err',
+        text: errors[0],
+      });
+    }
+  };
+
+  const handleLaunchGbaRom = (romId: string) => {
+    setActiveGbaRomId(romId);
+    setActiveView('gba');
     setShowNickPanel(false);
     setShowBanjeomNamePanel(false);
     setShowCloudPanel(false);
     setStatusMsg(null);
+    touchGbaRomLastPlayed(romId)
+      .then(() => listGbaRoms())
+      .then((list) => setGbaRoms(list))
+      .catch(() => {});
+  };
+
+  const handleDeleteGbaRom = async (romId: string) => {
+    const target = gbaRoms.find((r) => r.id === romId);
+    const label = target?.name || 'GBA 롬';
+    if (!window.confirm(`'${label}' 롬을 이 브라우저 보관함에서 삭제할까요?`)) {
+      return;
+    }
+    try {
+      await deleteGbaRom(romId);
+      const updated = await listGbaRoms();
+      setGbaRoms(updated);
+      setGbaNotice({
+        type: 'ok',
+        text: `'${label}' 롬을 보관함에서 삭제했습니다.`,
+      });
+      if (activeGbaRomId === romId) {
+        if (updated.length > 0) {
+          setActiveGbaRomId(updated[0].id);
+        } else {
+          setActiveGbaRomId(null);
+          if (activeView === 'gba') setActiveView('home');
+        }
+      }
+    } catch (err) {
+      setGbaNotice({
+        type: 'err',
+        text: `삭제 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   };
 
   const stageMaxWidth =
@@ -470,8 +587,8 @@ export const App: React.FC = () => {
       ? 'min(860px, calc((100vh - 155px) * 780 / 680))'
       : activeView === 'digboy'
       ? 'min(860px, calc((100vh - 155px) * 640 / 480))'
-      : activeView === 'vvvic'
-      ? `min(880px, calc((100vh - 155px) * ${currentSwf.width} / ${currentSwf.height}))`
+      : activeView === 'gba'
+      ? 'min(920px, calc((100vh - 155px) * 3 / 2))'
       : 'min(920px, calc((100vh - 155px) * 730 / 520))';
 
   return (
@@ -561,31 +678,52 @@ export const App: React.FC = () => {
               </>
             )}
 
-            {isVvvicView && (
+            {isGbaView && (
               <>
-                {VVVIC_GAMES.map((g) => (
+                {gbaRoms.slice(0, 4).map((rom) => (
                   <button
-                    key={g.id}
+                    key={rom.id}
                     type="button"
-                    className={`btn-fun ${vvvicGame === g.id ? 'btn-pink' : 'btn-white'}`}
-                    onClick={() => setVvvicGame(g.id)}
+                    className={`btn-fun ${activeGbaRom?.id === rom.id ? 'btn-indigo' : 'btn-white'}`}
+                    onClick={() => handleLaunchGbaRom(rom.id)}
+                    title={rom.name}
                   >
-                    {g.title}
+                    {rom.name.length > 14 ? `${rom.name.slice(0, 14)}…` : rom.name}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className="btn-fun btn-white"
+                  onClick={() => gbaQuickAddInputRef.current?.click()}
+                  title="새 .gba 파일 추가"
+                >
+                  <FolderPlus size={14} /> 롬 추가
+                </button>
+                <input
+                  ref={gbaQuickAddInputRef}
+                  type="file"
+                  accept=".gba,.zip"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      handleAddGbaFiles(e.target.files, true);
+                    }
+                    e.target.value = '';
+                  }}
+                />
               </>
             )}
           </div>
 
           <div className="tool-actions">
-            {isSwfView && (
+            {(isSwfView || isGbaView) && (
               <button
                 type="button"
-                className={`btn-fun ${gameSpeed === 2 ? 'btn-pink' : 'btn-white'}`}
+                className={`btn-fun ${(isGbaView ? gbaSpeed : gameSpeed) === 2 ? 'btn-pink' : 'btn-white'}`}
                 onClick={handleToggleSpeed}
                 title="게임 진행 속도 전환 (1배속 / 2배속)"
               >
-                <FastForward size={15} /> {gameSpeed === 2 ? '2배속 ON' : '1배속'}
+                <FastForward size={15} /> {(isGbaView ? gbaSpeed : gameSpeed) === 2 ? '2배속 ON' : '1배속'}
               </button>
             )}
 
@@ -627,7 +765,7 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {!isVvvicView && (
+            {!isGbaView && (
               <button
                 type="button"
                 className="btn-fun btn-sky"
@@ -653,7 +791,7 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {isSwfView && (
+            {(isSwfView || isGbaView) && (
               <>
                 <button
                   type="button"
@@ -917,11 +1055,42 @@ export const App: React.FC = () => {
             onLaunchHanbang={handleLaunchHanbang}
             onLaunchBanjeom={handleLaunchBanjeom}
             onLaunchDigboy={handleLaunchDigboy}
-            onLaunchVvvic={handleLaunchVvvic}
             onDeleteGameSave={handleDeleteGameSave}
+            gbaRoms={gbaRoms}
+            gbaBusy={gbaBusy}
+            gbaNotice={gbaNotice}
+            onAddGbaFiles={(files) => handleAddGbaFiles(files, false)}
+            onLaunchGbaRom={handleLaunchGbaRom}
+            onDeleteGbaRom={handleDeleteGbaRom}
           />
         ) : activeView === 'funcorn_shop' ? (
           <SpecialShop onGoToGame={handleLaunchFuncorn} />
+        ) : activeView === 'gba' ? (
+          <div className="swf-frame-wrap">
+            <div
+              ref={gbaStageBoxRef}
+              className="swf-stage-box gba-stage-box"
+              style={{
+                aspectRatio: '3 / 2',
+                maxWidth: stageMaxWidth,
+              }}
+            >
+              {activeGbaRom ? (
+                <iframe
+                  key={`${activeGbaRom.id}-${reloadNonce}`}
+                  ref={gbaIframeRef}
+                  src={`./gba-player.html?romId=${encodeURIComponent(activeGbaRom.id)}&speed=${gbaSpeed}`}
+                  className="gba-iframe"
+                  title={`GBA - ${activeGbaRom.name}`}
+                  allow="fullscreen; gamepad; autoplay"
+                />
+              ) : (
+                <div className="swf-error">
+                  보관된 GBA 롬이 없습니다. 홈의 게임보이 어드밴스 목록에서 .gba 파일을 추가해 주세요.
+                </div>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="swf-frame-wrap">
             <div
@@ -942,11 +1111,16 @@ export const App: React.FC = () => {
           <span>
             {activeView === 'home' ? (
               <>
-                현재 화면: <b>홈 (게임 선택)</b> · 게임별 독립 세이브 지원
+                현재 화면: <b>홈 (게임 선택)</b> · 게임별 독립 세이브 · 로컬 GBA 보관함 지원
               </>
             ) : activeView === 'funcorn_shop' ? (
               <>
                 현재 화면: <b>펀콘 공장 특수 아이템 상점</b> (원가 1/10 · 1회 구매 영구 적용)
+              </>
+            ) : activeView === 'gba' ? (
+              <>
+                현재 실행 중: <b>GBA · {activeGbaRom?.name || '미선택'}</b> (240×160 · mGBA
+                {gbaSpeed === 2 ? ' · 2배속' : ''})
               </>
             ) : (
               <>
@@ -965,10 +1139,10 @@ export const App: React.FC = () => {
               <>⌨️ 단축키: <b>A</b> 음식 만들기 · <b>S</b> 가방에 넣기 · <b>D</b> 가방에 모두 넣기 · <b>1~0</b> 배달원 · <b>Q~[</b> 아이템</>
             ) : activeView === 'digboy' ? (
               <>💡 상점에서 <b>Ctrl+클릭</b>으로 즉시 구매 · <b>마우스 휠</b>로 아래 항목 스크롤을 지원합니다.</>
-            ) : activeView === 'vvvic' ? (
-              <>💡 비비빅 원작 아케이드 게임입니다. 상단 탭에서 <b>때부자 · 분식왕 · 부티나살롱</b>을 바로 전환할 수 있습니다.</>
+            ) : activeView === 'gba' ? (
+              <>🎮 방향키: 이동 · <b>Z</b>: A · <b>X</b>: B · <b>Q</b>: L · <b>E</b>: R · <b>Enter</b>: Start · <b>V</b>: Select · 하단 메뉴에서 세이브/키 설정</>
             ) : activeView === 'home' ? (
-              <>💡 펀콘 공장 · 한방부르스 · 반점의 제왕 · 굴착소년 쿵의 세이브는 게임별로 완전히 분리 관리됩니다.</>
+              <>💡 플래시 세이브는 게임별로 분리되며, GBA 롬은 서버에 업로드되지 않고 내 브라우저에만 저장됩니다.</>
             ) : (
               <>💡 FUNSHOP 도우미 구인에서 <b>무료 도우미(초급 이하)</b>와 <b>주문·배달 도우미</b>를 바로 선택할 수 있습니다.</>
             )}

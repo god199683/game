@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GBA 에뮬레이터</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0b1120;
+        color: #f8fafc;
+        font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+      }
+
+      #gba-root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+
+      #gba-game {
+        width: 100%;
+        height: 100%;
+      }
+
+      #gba-status {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        background: #0b1120;
+        text-align: center;
+        padding: 24px;
+        z-index: 50;
+      }
+
+      #gba-status.hidden {
+        display: none;
+      }
+
+      .status-title {
+        font-size: 16px;
+        font-weight: 800;
+        color: #e2e8f0;
+      }
+
+      .status-sub {
+        font-size: 12.5px;
+        color: #94a3b8;
+        max-width: 420px;
+        line-height: 1.5;
+      }
+
+      .status-error {
+        color: #fca5a5;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="gba-root">
+      <div id="gba-status">
+        <div class="status-title" id="status-title">GBA 에뮬레이터 준비 중...</div>
+        <div class="status-sub" id="status-sub">로컬 브라우저 저장소에서 롬 파일을 불러오고 있습니다.</div>
+      </div>
+      <div id="gba-game"></div>
+    </div>
+
+    <script>
+      (function () {
+        var DB_NAME = 'arcade_gba_library_v1';
+        var STORE_NAME = 'roms';
+        var statusEl = document.getElementById('gba-status');
+        var titleEl = document.getElementById('status-title');
+        var subEl = document.getElementById('status-sub');
+
+        var blobUrl = null;
+        var pendingSpeed = 1;
+        var gameStarted = false;
+
+        function setStatus(title, sub, isError) {
+          titleEl.textContent = title;
+          subEl.textContent = sub || '';
+          titleEl.className = isError ? 'status-title status-error' : 'status-title';
+          statusEl.classList.remove('hidden');
+        }
+
+        function hideStatus() {
+          statusEl.classList.add('hidden');
+        }
+
+        function applySpeed(speed) {
+          pendingSpeed = speed === 2 ? 2 : 1;
+          var emu = window.EJS_emulator;
+          if (!emu || !gameStarted) return;
+          try {
+            if (typeof emu.changeSettingOption === 'function') {
+              emu.changeSettingOption('ff-ratio', '2.0');
+              emu.changeSettingOption('fastForward', pendingSpeed === 2 ? 'enabled' : 'disabled');
+              return;
+            }
+            if (emu.gameManager) {
+              if (typeof emu.gameManager.setFastForwardRatio === 'function') {
+                emu.gameManager.setFastForwardRatio(2);
+              }
+              if (typeof emu.gameManager.toggleFastForward === 'function') {
+                emu.gameManager.toggleFastForward(pendingSpeed === 2 ? 1 : 0);
+              }
+            }
+          } catch (e) {
+            // ignore transient emulator state errors
+          }
+        }
+
+        window.addEventListener('message', function (ev) {
+          if (ev.origin !== window.location.origin) return;
+          var msg = ev.data;
+          if (!msg || typeof msg !== 'object') return;
+
+          if (msg.type === 'gba:set-speed') {
+            applySpeed(msg.speed === 2 ? 2 : 1);
+          } else if (msg.type === 'gba:fullscreen') {
+            try {
+              if (window.EJS_emulator && typeof window.EJS_emulator.fullscreen === 'function') {
+                window.EJS_emulator.fullscreen(true);
+              } else {
+                document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+              }
+            } catch (e) {
+              // ignore
+            }
+          }
+        });
+
+        window.addEventListener('beforeunload', function () {
+          if (blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+            blobUrl = null;
+          }
+        });
+
+        function loadRomRecord(romId) {
+          return new Promise(function (resolve, reject) {
+            var req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = function () {
+              var db = req.result;
+              if (!db.objectStoreNames.contains(STORE_NAME)) {
+                db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+              }
+            };
+            req.onerror = function () {
+              reject(new Error('브라우저 로컬 저장소(IndexedDB)를 열 수 없습니다.'));
+            };
+            req.onsuccess = function () {
+              var db = req.result;
+              try {
+                var tx = db.transaction(STORE_NAME, 'readonly');
+                var getReq = tx.objectStore(STORE_NAME).get(romId);
+                getReq.onsuccess = function () {
+                  db.close();
+                  resolve(getReq.result || null);
+                };
+                getReq.onerror = function () {
+                  db.close();
+                  reject(new Error('롬 파일을 읽는 중 오류가 발생했습니다.'));
+                };
+              } catch (err) {
+                db.close();
+                reject(err);
+              }
+            };
+          });
+        }
+
+        async function boot() {
+          var params = new URLSearchParams(window.location.search);
+          var romId = params.get('romId');
+          var initSpeed = params.get('speed') === '2' ? 2 : 1;
+          pendingSpeed = initSpeed;
+
+          if (!romId) {
+            setStatus('선택된 GBA 롬이 없습니다.', '홈 화면에서 .gba 파일을 추가한 뒤 실행해 주세요.', true);
+            return;
+          }
+
+          try {
+            var record = await loadRomRecord(romId);
+            if (!record || !record.data) {
+              setStatus(
+                '보관함에서 롬 파일을 찾을 수 없습니다.',
+                '브라우저 저장소가 초기화되었거나 파일이 삭제되었습니다. 홈에서 다시 추가해 주세요.',
+                true
+              );
+              return;
+            }
+
+            setStatus(record.name + ' 실행 준비 중...', 'mGBA 코어를 불러오는 중입니다. 첫 실행 시 몇 초 정도 걸릴 수 있습니다.', false);
+
+            var blob = new Blob([record.data], { type: 'application/octet-stream' });
+            blobUrl = URL.createObjectURL(blob);
+
+            window.EJS_player = '#gba-game';
+            window.EJS_core = 'gba';
+            window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+            window.EJS_gameUrl = blobUrl;
+            window.EJS_gameName = record.name;
+            window.EJS_gameID = record.gameId || 100001;
+            window.EJS_threads = false;
+            window.EJS_startOnLoaded = true;
+            window.EJS_fullscreenOnLoaded = false;
+            window.EJS_color = '#4f46e5';
+            window.EJS_backgroundColor = '#0b1120';
+            window.EJS_language = 'en-US';
+            window.EJS_disableAutoLang = false;
+            window.EJS_defaultOptions = {
+              'save-state-location': 'browser',
+              'ff-ratio': '2.0',
+            };
+            window.EJS_ready = function () {
+              hideStatus();
+              window.parent && window.parent.postMessage({ type: 'gba:ready', romId: romId }, window.location.origin);
+            };
+            window.EJS_onGameStart = function () {
+              gameStarted = true;
+              hideStatus();
+              if (pendingSpeed === 2) {
+                setTimeout(function () {
+                  applySpeed(2);
+                }, 250);
+              }
+              window.parent && window.parent.postMessage({ type: 'gba:started', romId: romId }, window.location.origin);
+            };
+
+            var loader = document.createElement('script');
+            loader.src = 'https://cdn.emulatorjs.org/stable/data/loader.js';
+            loader.onerror = function () {
+              setStatus(
+                'GBA 에뮬레이터 엔진을 불러오지 못했습니다.',
+                '네트워크 연결을 확인한 뒤 상단 새로고침 버튼을 눌러주세요.',
+                true
+              );
+            };
+            document.body.appendChild(loader);
+          } catch (err) {
+            setStatus('GBA 실행 오류', err && err.message ? err.message : String(err), true);
+          }
+        }
+
+        boot();
+      })();
+    </script>
+  </body>
+</html>
