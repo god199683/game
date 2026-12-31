@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   Gamepad2,
   Pickaxe,
   Play,
@@ -150,6 +152,15 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   const activeDigboy =
     DIGBOY_EDITIONS.find((e) => e.id === digboyEdition) || DIGBOY_EDITIONS[0];
 
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<'funitto' | 'hangame', boolean>>({
+    funitto: false,
+    hangame: false,
+  });
+
+  const toggleGroup = (group: 'funitto' | 'hangame') => {
+    setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
   return (
     <div className="home-portal">
       {/* Compact Arcade Header */}
@@ -165,23 +176,49 @@ export const HomePortal: React.FC<HomePortalProps> = ({
           </p>
         </div>
         <div className="home-hero-stats">
-          <span className="hero-stat-pill pill-funitto">퍼니또 3</span>
-          <span className="hero-stat-pill pill-hangame">한게임 1</span>
+          <button
+            type="button"
+            className={`hero-stat-pill pill-funitto ${collapsedGroups.funitto ? 'is-collapsed' : ''}`}
+            onClick={() => toggleGroup('funitto')}
+            title="퍼니또 목록 접기/펼치기"
+          >
+            퍼니또 3
+          </button>
+          <button
+            type="button"
+            className={`hero-stat-pill pill-hangame ${collapsedGroups.hangame ? 'is-collapsed' : ''}`}
+            onClick={() => toggleGroup('hangame')}
+            title="한게임 목록 접기/펼치기"
+          >
+            한게임 1
+          </button>
         </div>
       </div>
 
       {/* Group 1: FUNITTO */}
-      <section className="arcade-group">
-        <div className="arcade-group-header">
+      <section className={`arcade-group ${collapsedGroups.funitto ? 'is-collapsed' : ''}`}>
+        <button
+          type="button"
+          className="arcade-group-header arcade-group-toggle"
+          onClick={() => toggleGroup('funitto')}
+          aria-expanded={!collapsedGroups.funitto}
+        >
           <div className="arcade-group-title-wrap">
+            <span className="group-chevron">
+              {collapsedGroups.funitto ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+            </span>
             <span className="group-dot dot-funitto" />
             <h2 className="arcade-group-title">퍼니또</h2>
             <span className="arcade-group-sub">FUNITTO</span>
           </div>
-          <span className="arcade-group-count">3개 게임</span>
-        </div>
+          <div className="arcade-group-right">
+            <span className="arcade-group-count">3개 게임</span>
+            <span className="arcade-group-state">{collapsedGroups.funitto ? '펼치기' : '접기'}</span>
+          </div>
+        </button>
 
-        <div className="home-games-grid">
+        {!collapsedGroups.funitto && (
+          <div className="home-games-grid">
           {/* Game 1: Funcorn Factory */}
           <article className="game-portal-card card-funcorn">
             <div className="game-card-banner banner-funcorn">
@@ -381,20 +418,33 @@ export const HomePortal: React.FC<HomePortalProps> = ({
             </div>
           </article>
         </div>
+        )}
       </section>
 
       {/* Group 2: HANGAME */}
-      <section className="arcade-group">
-        <div className="arcade-group-header">
+      <section className={`arcade-group ${collapsedGroups.hangame ? 'is-collapsed' : ''}`}>
+        <button
+          type="button"
+          className="arcade-group-header arcade-group-toggle"
+          onClick={() => toggleGroup('hangame')}
+          aria-expanded={!collapsedGroups.hangame}
+        >
           <div className="arcade-group-title-wrap">
+            <span className="group-chevron">
+              {collapsedGroups.hangame ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+            </span>
             <span className="group-dot dot-hangame" />
             <h2 className="arcade-group-title">한게임</h2>
             <span className="arcade-group-sub">HANGAME</span>
           </div>
-          <span className="arcade-group-count">1개 게임</span>
-        </div>
+          <div className="arcade-group-right">
+            <span className="arcade-group-count">1개 게임</span>
+            <span className="arcade-group-state">{collapsedGroups.hangame ? '펼치기' : '접기'}</span>
+          </div>
+        </button>
 
-        <div className="home-games-grid">
+        {!collapsedGroups.hangame && (
+          <div className="home-games-grid">
           {/* Game 4: Digboy Kung */}
           <article className="game-portal-card card-digboy">
             <div className="game-card-banner banner-digboy">
@@ -465,6 +515,7 @@ export const HomePortal: React.FC<HomePortalProps> = ({
             </div>
           </article>
         </div>
+        )}
       </section>
     </div>
   );
