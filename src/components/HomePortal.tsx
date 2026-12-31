@@ -5,8 +5,10 @@ import {
   FolderPlus,
   Gamepad2,
   HardDrive,
+  Languages,
   Pickaxe,
   Play,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
   Stethoscope,
@@ -111,6 +113,8 @@ interface HomePortalProps {
   onAddGbaFiles: (files: FileList | File[]) => void;
   onLaunchGbaRom: (romId: string) => void;
   onDeleteGbaRom: (romId: string) => void;
+  onApplyGbaPatch: (romId: string, patchFile: File) => void;
+  onRemoveGbaPatch: (romId: string) => void;
 }
 
 function hasSharedObjectSave(soName: string): boolean {
@@ -147,6 +151,8 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   onAddGbaFiles,
   onLaunchGbaRom,
   onDeleteGbaRom,
+  onApplyGbaPatch,
+  onRemoveGbaPatch,
 }) => {
   void saveVersion;
   const funcornSol = readFuncornSol();
@@ -177,6 +183,8 @@ export const HomePortal: React.FC<HomePortalProps> = ({
   });
   const [isDraggingGba, setIsDraggingGba] = useState(false);
   const gbaFileInputRef = useRef<HTMLInputElement | null>(null);
+  const gbaPatchInputRef = useRef<HTMLInputElement | null>(null);
+  const [patchTargetRomId, setPatchTargetRomId] = useState<string | null>(null);
 
   const toggleGroup = (group: 'funitto' | 'hangame' | 'gba') => {
     setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
@@ -632,6 +640,20 @@ export const HomePortal: React.FC<HomePortalProps> = ({
                       e.target.value = '';
                     }}
                   />
+                  <input
+                    ref={gbaPatchInputRef}
+                    type="file"
+                    accept=".ips,.bps,.ups"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file && patchTargetRomId) {
+                        onApplyGbaPatch(patchTargetRomId, file);
+                      }
+                      e.target.value = '';
+                      setPatchTargetRomId(null);
+                    }}
+                  />
                 </div>
 
                 <div className="game-card-footer">
@@ -664,14 +686,51 @@ export const HomePortal: React.FC<HomePortalProps> = ({
 
                   <div className="game-card-body">
                     <p className="game-card-desc">
-                      브라우저에 저장된 로컬 GBA 게임입니다. 키보드·게임패드, 인게임 세이브, 상태 저장,
-                      2배속, 전체화면을 지원합니다.
+                      브라우저에 저장된 로컬 GBA 게임입니다. 한글 에뮬레이터 메뉴, 로컬 한글 패치(.ips/.bps/.ups),
+                      세이브, 2배속, 전체화면을 지원합니다.
                     </p>
 
                     <div className="game-feature-pills">
+                      <span className="feat-pill pill-gba-feat">한글 메뉴</span>
                       <span className="feat-pill pill-gba-feat">인게임·상태 저장</span>
                       <span className="feat-pill pill-gba-feat">2배속 지원</span>
-                      <span className="feat-pill pill-gba-feat">키/패드 설정</span>
+                    </div>
+
+                    <div className={`gba-patch-strip ${rom.patchName ? 'has-patch' : ''}`}>
+                      {rom.patchName ? (
+                        <>
+                          <span className="gba-patch-text" title={rom.patchName}>
+                            <Languages size={12} /> 패치: <b>{rom.patchName}</b>
+                          </span>
+                          <button
+                            type="button"
+                            className="gba-patch-btn is-remove"
+                            disabled={gbaBusy}
+                            onClick={() => onRemoveGbaPatch(rom.id)}
+                            title="적용된 한글 패치를 해제하고 원본 롬으로 복구"
+                          >
+                            <RotateCcw size={11} /> 해제
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="gba-patch-text">
+                            <Languages size={12} /> 한글 패치 미적용
+                          </span>
+                          <button
+                            type="button"
+                            className="gba-patch-btn"
+                            disabled={gbaBusy}
+                            onClick={() => {
+                              setPatchTargetRomId(rom.id);
+                              gbaPatchInputRef.current?.click();
+                            }}
+                            title=".ips / .bps / .ups 한글 패치 파일 선택"
+                          >
+                            패치 적용
+                          </button>
+                        </>
+                      )}
                     </div>
 
                     <div className="game-save-strip has-save">

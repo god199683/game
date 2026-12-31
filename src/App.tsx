@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import {
   GbaRomMeta,
+  applyPatchToGbaRom,
   deleteGbaRom,
   listGbaRoms,
+  removePatchFromGbaRom,
   saveGbaRom,
   touchGbaRomLastPlayed,
 } from './lib/gbaStorage';
@@ -580,6 +582,54 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleApplyGbaPatch = async (romId: string, patchFile: File) => {
+    setGbaBusy(true);
+    setGbaNotice(null);
+    try {
+      const updatedRom = await applyPatchToGbaRom(romId, patchFile);
+      const updatedList = await listGbaRoms();
+      setGbaRoms(updatedList);
+      setGbaNotice({
+        type: 'ok',
+        text: `'${updatedRom.name}'에 '${patchFile.name}' 패치를 적용했습니다! 바로 실행해 보세요.`,
+      });
+      if (activeGbaRomId === romId) {
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setGbaNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setGbaBusy(false);
+    }
+  };
+
+  const handleRemoveGbaPatch = async (romId: string) => {
+    setGbaBusy(true);
+    setGbaNotice(null);
+    try {
+      const restoredRom = await removePatchFromGbaRom(romId);
+      const updatedList = await listGbaRoms();
+      setGbaRoms(updatedList);
+      setGbaNotice({
+        type: 'ok',
+        text: `'${restoredRom.name}'의 패치를 해제하고 원본 롬으로 복구했습니다.`,
+      });
+      if (activeGbaRomId === romId) {
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setGbaNotice({
+        type: 'err',
+        text: `패치 해제 실패: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      setGbaBusy(false);
+    }
+  };
+
   const stageMaxWidth =
     activeView === 'banjeom'
       ? 'min(980px, calc((100vh - 155px) * 975 / 675))'
@@ -1062,6 +1112,8 @@ export const App: React.FC = () => {
             onAddGbaFiles={(files) => handleAddGbaFiles(files, false)}
             onLaunchGbaRom={handleLaunchGbaRom}
             onDeleteGbaRom={handleDeleteGbaRom}
+            onApplyGbaPatch={handleApplyGbaPatch}
+            onRemoveGbaPatch={handleRemoveGbaPatch}
           />
         ) : activeView === 'funcorn_shop' ? (
           <SpecialShop onGoToGame={handleLaunchFuncorn} />

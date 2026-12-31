@@ -1,3 +1,5 @@
+import { applyRomPatch, isSupportedPatchFile } from './romPatcher';
+
 export interface GbaRomMeta {
   id: string;
   gameId: number;
@@ -6,10 +8,12 @@ export interface GbaRomMeta {
   size: number;
   addedAt: number;
   lastPlayedAt: number | null;
+  patchName?: string | null;
 }
 
 interface GbaRomRecord extends GbaRomMeta {
   data: ArrayBuffer;
+  originalData?: ArrayBuffer;
 }
 
 const DB_NAME = 'arcade_gba_library_v1';
@@ -79,6 +83,7 @@ export async function listGbaRoms(): Promise<GbaRomMeta[]> {
           size: rec.size,
           addedAt: rec.addedAt,
           lastPlayedAt: rec.lastPlayedAt ?? null,
+          patchName: rec.patchName ?? null,
         });
         cursor.continue();
       };
@@ -169,6 +174,112 @@ export async function deleteGbaRom(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('GBA 롬 삭제 실패'));
     });
+  } finally {
+    db.close();
+  }
+}
+
+export async function applyPatchToGbaRom(romId: string, patchFile: File): Promise<GbaRomMeta> {
+  if (!isSupportedPatchFile(patchFile.name)) {
+    throw new Error('지원하지 않는 패치 형식입니다. .ips, .bps, .ups 파일만 적용할 수 있습니다.');
+  }
+  const patchBuffer = await patchFile.arrayBuffer();
+
+  const db = await openDb();
+  try {
+    const rec = await new Promise<GbaRomRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(romId);
+      req.onsuccess = () => resolve(req.result as GbaRomRecord | undefined);
+      req.onerror = () => reject(req.error || new Error('GBA 롬을 불러올 수 없습니다.'));
+    });
+
+    if (!rec || !rec.data) {
+      throw new Error('대상 GBA 롬을 보관함에서 찾을 수 없습니다.');
+    }
+    if (/\.zip$/i.test(rec.fileName)) {
+      throw new Error(
+        '압축(.zip) 롬에는 패치를 직접 적용할 수 없습니다. 압축을 푼 .gba 파일을 등록한 뒤 패치를 적용해 주세요.',
+      );
+    }
+
+    const baseRom = rec.originalData ?? rec.data;
+    const patched = applyRomPatch(baseRom, patchBuffer, patchFile.name);
+
+    const updated: GbaRomRecord = {
+      ...rec,
+      originalData: baseRom,
+      data: patched,
+      size: patched.byteLength,
+      patchName: patchFile.name,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(updated);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('패치 적용 결과 저장 실패'));
+    });
+
+    return {
+      id: updated.id,
+      gameId: updated.gameId,
+      name: updated.name,
+      fileName: updated.fileName,
+      size: updated.size,
+      addedAt: updated.addedAt,
+      lastPlayedAt: updated.lastPlayedAt ?? null,
+      patchName: updated.patchName ?? null,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export async function removePatchFromGbaRom(romId: string): Promise<GbaRomMeta> {
+  const db = await openDb();
+  try {
+    const rec = await new Promise<GbaRomRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(romId);
+      req.onsuccess = () => resolve(req.result as GbaRomRecord | undefined);
+      req.onerror = () => reject(req.error || new Error('GBA 롬을 불러올 수 없습니다.'));
+    });
+
+    if (!rec) {
+      throw new Error('대상 GBA 롬을 보관함에서 찾을 수 없습니다.');
+    }
+
+    const restoredData = rec.originalData ?? rec.data;
+    const updated: GbaRomRecord = {
+      id: rec.id,
+      gameId: rec.gameId,
+      name: rec.name,
+      fileName: rec.fileName,
+      size: restoredData.byteLength,
+      addedAt: rec.addedAt,
+      lastPlayedAt: rec.lastPlayedAt ?? null,
+      patchName: null,
+      data: restoredData,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(updated);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('원본 롬 복구 실패'));
+    });
+
+    return {
+      id: updated.id,
+      gameId: updated.gameId,
+      name: updated.name,
+      fileName: updated.fileName,
+      size: updated.size,
+      addedAt: updated.addedAt,
+      lastPlayedAt: updated.lastPlayedAt ?? null,
+      patchName: null,
+    };
   } finally {
     db.close();
   }
