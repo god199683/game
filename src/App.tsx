@@ -42,6 +42,13 @@ import {
   restoreSharedObjectsFromCloud,
 } from './lib/supabase';
 import {
+  EmuPlatform,
+  backupEmuSavesToCloud,
+  clearLocalEmuSaves,
+  getOrCreateEmuSyncCode,
+  restoreEmuSavesFromCloud,
+} from './lib/emuCloudSave';
+import {
   DEFAULT_BANJEOM_NAME,
   DEFAULT_NICKNAME,
   readBanjeomName,
@@ -72,6 +79,7 @@ type ActiveView =
 
 type NdsCore = 'desmume2015' | 'melonds';
 type NdsRotation = 0 | 1 | 3;
+type CloudPanelScope = GameSaveScope | EmuPlatform;
 
 interface RufflePlayerElement extends HTMLElement {
   load: (
@@ -129,12 +137,14 @@ export const App: React.FC = () => {
   const [ndsNotice, setNdsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(1);
 
-  // Completely isolated cloud sync codes per game
+  // Completely isolated cloud sync codes per game / platform
   const [funcornCode, setFuncornCode] = useState(() => getOrCreateSyncCode('funcorn'));
   const [hanbangCode, setHanbangCode] = useState(() => getOrCreateSyncCode('hanbang'));
   const [banjeomCode, setBanjeomCode] = useState(() => getOrCreateSyncCode('banjeom'));
   const [digboyCode, setDigboyCode] = useState(() => getOrCreateSyncCode('digboy'));
-  const [cloudScope, setCloudScope] = useState<GameSaveScope>('funcorn');
+  const [gbaSyncCode, setGbaSyncCode] = useState(() => getOrCreateEmuSyncCode('gba'));
+  const [ndsSyncCode, setNdsSyncCode] = useState(() => getOrCreateEmuSyncCode('nds'));
+  const [cloudScope, setCloudScope] = useState<CloudPanelScope>('funcorn');
   const [restoreInput, setRestoreInput] = useState('');
   const [showCloudPanel, setShowCloudPanel] = useState(false);
 
@@ -201,7 +211,7 @@ export const App: React.FC = () => {
       });
   }, []);
 
-  const effectiveSaveScope: GameSaveScope = isHanbangView
+  const effectiveSaveScope: CloudPanelScope = isHanbangView
     ? 'hanbang'
     : isBanjeomView
     ? 'banjeom'
@@ -209,6 +219,10 @@ export const App: React.FC = () => {
     ? 'digboy'
     : isFuncornView
     ? 'funcorn'
+    : isGbaView
+    ? 'gba'
+    : isNdsView
+    ? 'nds'
     : cloudScope;
 
   const activeSyncCode =
@@ -218,6 +232,10 @@ export const App: React.FC = () => {
       ? banjeomCode
       : effectiveSaveScope === 'digboy'
       ? digboyCode
+      : effectiveSaveScope === 'gba'
+      ? gbaSyncCode
+      : effectiveSaveScope === 'nds'
+      ? ndsSyncCode
       : funcornCode;
 
   const currentSwf = useMemo(() => {
@@ -408,11 +426,64 @@ export const App: React.FC = () => {
     setGameSpeed(next);
   };
 
+  const flushActiveEmuSave = (platform: EmuPlatform): Promise<void> => {
+    const iframe =
+      platform === 'gba' && isGbaView
+        ? gbaIframeRef.current
+        : platform === 'nds' && isNdsView
+        ? ndsIframeRef.current
+        : null;
+    const win = iframe?.contentWindow;
+    if (!win) return Promise.resolve();
+
+    return new Promise<void>((resolve) => {
+      const requestId = `flush_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMsg);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const onMsg = (ev: MessageEvent) => {
+        if (ev.origin !== window.location.origin) return;
+        const d = ev.data as { type?: string; requestId?: string } | null;
+        if (d && d.type === 'emu:flush-done' && d.requestId === requestId) {
+          done();
+        }
+      };
+      const timer = window.setTimeout(done, 1500);
+      window.addEventListener('message', onMsg);
+      try {
+        win.postMessage({ type: 'emu:flush-save', requestId }, window.location.origin);
+      } catch {
+        done();
+      }
+    });
+  };
+
   const handleCloudBackup = async () => {
     setBusy(true);
-    const res = await backupSharedObjectsToCloud(activeSyncCode, effectiveSaveScope);
-    setStatusMsg(res.message);
-    setBusy(false);
+    try {
+      if (effectiveSaveScope === 'gba' || effectiveSaveScope === 'nds') {
+        await flushActiveEmuSave(effectiveSaveScope);
+        const targetRoms = effectiveSaveScope === 'gba' ? gbaRoms : ndsRoms;
+        const otherRoms = effectiveSaveScope === 'gba' ? ndsRoms : gbaRoms;
+        const res = await backupEmuSavesToCloud(
+          activeSyncCode,
+          effectiveSaveScope,
+          targetRoms,
+          otherRoms,
+        );
+        setStatusMsg(res.message);
+      } else {
+        const res = await backupSharedObjectsToCloud(activeSyncCode, effectiveSaveScope);
+        setStatusMsg(res.message);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSaveNickname = (nextRaw?: string) => {
@@ -438,28 +509,47 @@ export const App: React.FC = () => {
   const handleCloudRestore = async () => {
     if (!restoreInput.trim()) return;
     setBusy(true);
-    const res = await restoreSharedObjectsFromCloud(restoreInput.trim(), effectiveSaveScope);
-    setStatusMsg(res.message);
-    setBusy(false);
-    if (res.restoredCount > 0) {
-      const clean = restoreInput.trim().toUpperCase();
-      if (effectiveSaveScope === 'hanbang') {
-        setHanbangCode(clean);
-      } else if (effectiveSaveScope === 'banjeom') {
-        setBanjeomCode(clean);
-        const restoredBanjeom = readBanjeomName();
-        setBanjeomName(restoredBanjeom);
-        setBanjeomNameDraft(restoredBanjeom);
-      } else if (effectiveSaveScope === 'digboy') {
-        setDigboyCode(clean);
-      } else {
-        setFuncornCode(clean);
-        const restoredNick = readPlayerNickname();
-        setNickname(restoredNick);
-        setNickDraft(restoredNick);
+    try {
+      if (effectiveSaveScope === 'gba' || effectiveSaveScope === 'nds') {
+        const res = await restoreEmuSavesFromCloud(restoreInput.trim(), effectiveSaveScope);
+        setStatusMsg(res.message);
+        if (res.restoredCount > 0) {
+          const clean = restoreInput.trim().toUpperCase();
+          if (effectiveSaveScope === 'gba') {
+            setGbaSyncCode(clean);
+          } else {
+            setNdsSyncCode(clean);
+          }
+          setRestoreInput('');
+          setReloadNonce((n) => n + 1);
+        }
+        return;
       }
-      setRestoreInput('');
-      setReloadNonce((n) => n + 1);
+
+      const res = await restoreSharedObjectsFromCloud(restoreInput.trim(), effectiveSaveScope);
+      setStatusMsg(res.message);
+      if (res.restoredCount > 0) {
+        const clean = restoreInput.trim().toUpperCase();
+        if (effectiveSaveScope === 'hanbang') {
+          setHanbangCode(clean);
+        } else if (effectiveSaveScope === 'banjeom') {
+          setBanjeomCode(clean);
+          const restoredBanjeom = readBanjeomName();
+          setBanjeomName(restoredBanjeom);
+          setBanjeomNameDraft(restoredBanjeom);
+        } else if (effectiveSaveScope === 'digboy') {
+          setDigboyCode(clean);
+        } else {
+          setFuncornCode(clean);
+          const restoredNick = readPlayerNickname();
+          setNickname(restoredNick);
+          setNickDraft(restoredNick);
+        }
+        setRestoreInput('');
+        setReloadNonce((n) => n + 1);
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -493,7 +583,34 @@ export const App: React.FC = () => {
     setReloadNonce((n) => n + 1);
   };
 
-  const handleClearLocalSave = () => handleDeleteGameSave(effectiveSaveScope);
+  const handleClearLocalSave = async () => {
+    if (effectiveSaveScope === 'gba' || effectiveSaveScope === 'nds') {
+      const label = effectiveSaveScope === 'gba' ? 'GBA' : '닌텐도 DS';
+      if (
+        !window.confirm(
+          `이 브라우저의 ${label} 세이브 데이터만 삭제할까요?\n(보관된 롬 파일과 다른 게임의 세이브는 그대로 유지됩니다)`,
+        )
+      ) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const targetRoms = effectiveSaveScope === 'gba' ? gbaRoms : ndsRoms;
+        const otherRoms = effectiveSaveScope === 'gba' ? ndsRoms : gbaRoms;
+        const removed = await clearLocalEmuSaves(effectiveSaveScope, targetRoms, otherRoms);
+        setStatusMsg(
+          removed > 0
+            ? `${label} 로컬 세이브 데이터 ${removed}개를 삭제했습니다.`
+            : `삭제할 ${label} 로컬 세이브 데이터가 없습니다.`,
+        );
+        setReloadNonce((n) => n + 1);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    handleDeleteGameSave(effectiveSaveScope);
+  };
 
   const handleGoHome = () => {
     setActiveView('home');
@@ -1109,31 +1226,33 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {!isGbaView && !isNdsView && (
-              <button
-                type="button"
-                className="btn-fun btn-sky"
-                onClick={() => {
-                  setShowCloudPanel((v) => !v);
-                  setShowNickPanel(false);
-                  setShowBanjeomNamePanel(false);
-                  setStatusMsg(null);
-                  setRestoreInput('');
-                }}
-                title="현재 게임 전용 클라우드 세이브 백업/불러오기"
-              >
-                <CloudUpload size={15} />{' '}
-                {isHanbangView
-                  ? `한방 세이브 (${hanbangCode})`
-                  : isBanjeomView
-                  ? `반점 세이브 (${banjeomCode})`
-                  : isDigboyView
-                  ? `굴착 세이브 (${digboyCode})`
-                  : isFuncornView
-                  ? `펀콘 세이브 (${funcornCode})`
-                  : '세이브 관리'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-fun btn-sky"
+              onClick={() => {
+                setShowCloudPanel((v) => !v);
+                setShowNickPanel(false);
+                setShowBanjeomNamePanel(false);
+                setStatusMsg(null);
+                setRestoreInput('');
+              }}
+              title="현재 게임 전용 클라우드 세이브 백업/불러오기"
+            >
+              <CloudUpload size={15} />{' '}
+              {isHanbangView
+                ? `한방 세이브 (${hanbangCode})`
+                : isBanjeomView
+                ? `반점 세이브 (${banjeomCode})`
+                : isDigboyView
+                ? `굴착 세이브 (${digboyCode})`
+                : isFuncornView
+                ? `펀콘 세이브 (${funcornCode})`
+                : isGbaView
+                ? `GBA 세이브 (${gbaSyncCode})`
+                : isNdsView
+                ? `NDS 세이브 (${ndsSyncCode})`
+                : '세이브 관리'}
+            </button>
 
             {(isSwfView || isGbaView || isNdsView) && (
               <>
@@ -1307,6 +1426,30 @@ export const App: React.FC = () => {
                 >
                   ⛏️ 굴착소년 쿵 세이브
                 </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'gba' ? 'btn-indigo' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('gba');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  🎮 GBA 세이브
+                </button>
+                <button
+                  type="button"
+                  className={`btn-fun ${effectiveSaveScope === 'nds' ? 'btn-teal' : 'btn-white'}`}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    setCloudScope('nds');
+                    setStatusMsg(null);
+                    setRestoreInput('');
+                  }}
+                >
+                  📱 닌텐도 DS 세이브
+                </button>
               </div>
             )}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -1325,6 +1468,16 @@ export const App: React.FC = () => {
                   <>
                     ⛏️ <b>굴착소년 쿵 전용</b> 세이브(<code>HangameFlash</code>)만 따로 백업·복원·초기화합니다. 내 코드:{' '}
                     <b style={{ color: '#7c3aed' }}>{digboyCode}</b>
+                  </>
+                ) : effectiveSaveScope === 'gba' ? (
+                  <>
+                    🎮 <b>GBA 전용</b> 인게임 세이브(<code>.srm</code>)·치트 설정을 PC↔모바일로 동기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#4f46e5' }}>{gbaSyncCode}</b>
+                  </>
+                ) : effectiveSaveScope === 'nds' ? (
+                  <>
+                    📱 <b>닌텐도 DS 전용</b> 인게임 세이브(<code>.dsv/.sav</code>)·치트 설정을 PC↔모바일로 동기화합니다. 내 코드:{' '}
+                    <b style={{ color: '#0d9488' }}>{ndsSyncCode}</b>
                   </>
                 ) : (
                   <>
@@ -1353,6 +1506,10 @@ export const App: React.FC = () => {
                       ? '반점 코드 (BJ-XXXXXX)'
                       : effectiveSaveScope === 'digboy'
                       ? '굴착 코드 (DG-XXXXXX)'
+                      : effectiveSaveScope === 'gba'
+                      ? 'GBA 코드 (GB-XXXXXX)'
+                      : effectiveSaveScope === 'nds'
+                      ? 'NDS 코드 (DS-XXXXXX)'
                       : '펀콘 코드 (FC-XXXXXX)'
                   }
                   className="code-input"

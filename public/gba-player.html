@@ -137,6 +137,36 @@
             } catch (e) {
               // ignore
             }
+          } else if (msg.type === 'emu:flush-save') {
+            var reqId = msg.requestId;
+            var reply = function (ok) {
+              try {
+                window.parent &&
+                  window.parent.postMessage(
+                    { type: 'emu:flush-done', requestId: reqId, ok: !!ok },
+                    window.location.origin
+                  );
+              } catch (e) {
+                // ignore
+              }
+            };
+            try {
+              var gm = window.EJS_emulator && window.EJS_emulator.gameManager;
+              if (gm && gameStarted) {
+                if (typeof gm.saveSaveFiles === 'function') {
+                  gm.saveSaveFiles();
+                }
+                if (gm.FS && typeof gm.FS.syncfs === 'function') {
+                  gm.FS.syncfs(false, function () {
+                    reply(true);
+                  });
+                  return;
+                }
+              }
+              reply(false);
+            } catch (e) {
+              reply(false);
+            }
           }
         });
 
