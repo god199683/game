@@ -73,6 +73,7 @@
       <div id="gba-game"></div>
     </div>
 
+    <script src="./cheats-presets.js?v=20270101"></script>
     <script>
       (function () {
         var DB_NAME = 'arcade_gba_library_v1';
@@ -180,61 +181,8 @@
         }
 
         function detectPresetCheats(record) {
-          var title = (
-            (record.name || '') +
-            ' ' +
-            (record.fileName || '') +
-            ' ' +
-            (record.saveKey || '')
-          ).toLowerCase();
-          var headerCode = '';
-          try {
-            if (record.data && record.data.byteLength >= 0xb0) {
-              var view = new Uint8Array(record.data, 0xac, 4);
-              headerCode = String.fromCharCode(view[0], view[1], view[2], view[3]);
-            }
-          } catch (e) {
-            // ignore
-          }
-
-          var isFoMT =
-            headerCode === 'A4NE' ||
-            headerCode === 'A4NJ' ||
-            headerCode === 'A4NP' ||
-            title.indexOf('미네랄') >= 0 ||
-            title.indexOf('목장이야기') >= 0 ||
-            title.indexOf('mineral') >= 0 ||
-            title.indexOf('harvest') >= 0;
-
-          if (isFoMT) {
-            return [
-              ['💰 소지금 최대 (999,999,999G)', '02004080:3B9AC9FF'],
-              ['❤️ 최대 체력 250', '020041F4:FA'],
-              ['❤️ 현재 체력 무한', '020041F5:FA'],
-              ['😌 피로도 0 고정', '020041F6:00'],
-              ['💧 물뿌리개 물 무한', '020041F7:7F'],
-              ['⛏️ 괭이 숙련도 최대', '020041DC:FFFF'],
-              ['🌾 낫 숙련도 최대', '020041E0:FFFF'],
-              ['🪓 도끼 숙련도 최대', '020041E4:FFFF'],
-              ['🔨 해머 숙련도 최대', '020041E8:FFFF'],
-              ['🚿 물뿌리개 숙련도 최대', '020041EC:FFFF'],
-              ['🎣 낚싯대 숙련도 최대', '020041F0:FFFF'],
-              ['💖 포프리 빨간 하트', '02004359:FF'],
-              ['💖 마리 빨간 하트', '02004415:FF'],
-              ['💖 카렌 빨간 하트', '020044A5:FF'],
-              ['💖 에리 빨간 하트', '020044D1:FF'],
-              ['💖 란 빨간 하트', '02004525:FF'],
-              ['🐶 강아지 애정도 최대', '02004262:FFFF'],
-              ['🐴 말 애정도 최대', '02002618:FFFF'],
-              ['☀️ 내일 날씨: 맑음', '020025E4:00'],
-              ['🌧️ 내일 날씨: 비', '020025E4:01'],
-              ['❄️ 내일 날씨: 눈', '020025E4:02'],
-              ['🪵 목재 999개 (말 얻기 전)', '020025FC:03E7'],
-              ['🪵 목재 999개 (말 얻은 후)', '020025FC:17E7'],
-              ['⏱️ 시간 고정 (오전 6시)', '020025EB:7006'],
-              ['⏱️ 시간 고정 (낮 12시)', '020025EB:700C'],
-              ['⏱️ 시간 고정 (오후 5시)', '020025EB:7011'],
-            ];
+          if (window.ArcadeCheatPresets && typeof window.ArcadeCheatPresets.getForRom === 'function') {
+            return window.ArcadeCheatPresets.getForRom('gba', record);
           }
           return [];
         }

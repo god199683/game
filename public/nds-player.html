@@ -73,6 +73,7 @@
       <div id="nds-game"></div>
     </div>
 
+    <script src="./cheats-presets.js?v=20270101"></script>
     <script>
       (function () {
         var DB_NAME = 'arcade_nds_library_v1';
@@ -232,6 +233,12 @@
             window.EJS_paths = {
               ko: './gba-ko.json?v=20261231b',
             };
+            if (window.ArcadeCheatPresets && typeof window.ArcadeCheatPresets.getForRom === 'function') {
+              var presetCheats = window.ArcadeCheatPresets.getForRom('nds', record);
+              if (presetCheats && presetCheats.length > 0) {
+                window.EJS_cheats = presetCheats;
+              }
+            }
             window.EJS_defaultOptions = {
               'save-state-location': 'browser',
               'ff-ratio': '2.0',
